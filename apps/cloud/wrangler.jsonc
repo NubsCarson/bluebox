@@ -17,6 +17,7 @@
       "/v1/*",
       "/tts/*",
       "/stripe/*",
+      "/carrier/*",
       "/.well-known/oauth-protected-resource/*",
       "/.well-known/oauth-authorization-server/*"
     ]
@@ -26,8 +27,16 @@
     { "binding": "PLACES", "database_name": "bluebox-places", "database_id": "local-places", "migrations_dir": "places" }
   ],
   "r2_buckets": [{ "binding": "BACKUP", "bucket_name": "bluebox-backup" }],
-  "durable_objects": { "bindings": [{ "name": "BOX", "class_name": "Box" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOX", "class_name": "Box" },
+      { "name": "CALLROOM", "class_name": "CallRoom" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Box"] },
+    { "tag": "v2", "new_sqlite_classes": ["CallRoom"] }
+  ],
   "triggers": { "crons": ["*/5 * * * *"] },
   "send_email": [{ "name": "MAIL" }],
   "vars": {
@@ -49,6 +58,10 @@
     "STRIPE_PRICE_BLUEBOX_MONTHLY": "",
     "STRIPE_PRICE_TOPUP_10": "",
     "STRIPE_PRICE_TOPUP_25": "",
-    "STRIPE_PRICE_TOPUP_100": ""
+    "STRIPE_PRICE_TOPUP_100": "",
+    "CLOUD_CALLS_ENABLED": "0",
+    "CLOUD_CARRIER_PRIMARY": "telnyx",
+    "CLOUD_TELNYX_API": "",
+    "CLOUD_TWILIO_API": ""
   }
 }

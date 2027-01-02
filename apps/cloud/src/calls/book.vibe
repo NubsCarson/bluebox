@@ -1,0 +1,668 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/cloud/never.md, "Story: Be left alone by every Bluebox"
+import type { D1Database } from "@cloudflare/workers-types"
+import { sha256Hex } from "@bluebox/core"
+import { left } from "../../gen/cloud__money.ts"
+import { mailboxOf } from "../access/marks.vibe"
+import { many, one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, type Person } from "../http.vibe"
+import { readDesk, workingWallet } from "../money/gate.vibe"
+import { dayOf, readWallet } from "../money/wallet.vibe"
+import { keyedPrint } from "../never/keyed.ts"
+import { callsCarrierReady, carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
+import { isOwnBlueboxNumber, mayDialNumber, readNumber, resolveInboundOwner, resolveOutboundCallerId } from "./number.vibe"
+import { newCallId } from "./outside.ts"
+import type { CallDirection, CallTurn } from "./policy.ts"
+
+const RUNNING = "('starting', 'ringing', 'talking')"
+const HOUR_SECONDS = 3_600
+const DAY_SECONDS = 86_400
+const SHORTEST_NEVER_SECRET = 32
+
+export const CLOUD_CALL_RATE_MICROS_PER_SECOND = 1_500
+export const DEFAULT_MAX_CALL_SECONDS = 600
+export const DEFAULT_INBOUND_MAX_SECONDS = 180
+export const MIN_CALL_SECONDS = 60
+
+export const RING_LIMITS = {
+  callerPerHour: 20,
+  callerPerDay: 50,
+  callerToNumberPerDay: 5,
+  globalToNumberPerDay: 15,
+  uniqueTargetsPerHour: 15,
+  failedCallsPerDay: 15,
+} as const
+
+export interface CloudCallRecord {
+  readonly id: string
+  readonly accountId: string
+  readonly direction: CallDirection
+  readonly carrier: CarrierKind
+  readonly fromNumber: string
+  readonly toNumber: string
+  readonly callerName: string
+  readonly task: string
+  readonly voice: string
+  readonly status: "starting" | "ringing" | "talking" | "done" | "failed"
+  readonly carrierCallId: string | null
+  readonly reservedMicros: number
+  readonly chargedMicros: number
+  readonly seconds: number
+  readonly maxSeconds: number
+  readonly day: number
+  readonly broke: boolean
+  readonly ending: boolean
+  readonly result: string
+  readonly createdAt: number
+  readonly endedAt: number | null
+  readonly turns: readonly CallTurn[]
+}
+
+export interface CloudCallAccountSummary {
+  readonly reservedMicros: number
+  readonly spentMicros: number
+  readonly activeInbound: number
+  readonly activeOutbound: number
+  readonly availableMicros: number
+}
+
+interface CallRow {
+  readonly id: string
+  readonly accountId: string
+  readonly direction: CallDirection
+  readonly carrier: CarrierKind
+  readonly fromNumber: string
+  readonly toNumber: string
+  readonly callerName: string
+  readonly task: string
+  readonly voice: string
+  readonly status: "starting" | "ringing" | "talking" | "done" | "failed"
+  readonly carrierCallId: string | null
+  readonly reservedMicros: number
+  readonly chargedMicros: number
+  readonly seconds: number
+  readonly maxSeconds: number
+  readonly day: number
+  readonly broke: number
+  readonly ending: number
+  readonly result: string
+  readonly createdAt: number
+  readonly endedAt: number | null
+}
+
+const CALL_COLUMNS = `id, account_id AS accountId, direction, carrier, from_number AS fromNumber, to_number AS toNumber,
+  caller_name AS callerName, task, voice, status, carrier_call_id AS carrierCallId, reserved_micros AS reservedMicros,
+  charged_micros AS chargedMicros, seconds, max_seconds AS maxSeconds, day, broke, ending, result, created_at AS createdAt, ended_at AS endedAt`
+
+function mapCall(row: CallRow, turns: readonly CallTurn[]): CloudCallRecord {
+  return {
+    id: row.id,
+    accountId: row.accountId,
+    direction: row.direction,
+    carrier: row.carrier,
+    fromNumber: row.fromNumber,
+    toNumber: row.toNumber,
+    callerName: row.callerName,
+    task: row.task,
+    voice: row.voice,
+    status: row.status,
+    carrierCallId: row.carrierCallId,
+    reservedMicros: row.reservedMicros,
+    chargedMicros: row.chargedMicros,
+    seconds: row.seconds,
+    maxSeconds: row.maxSeconds,
+    day: row.day,
+    broke: row.broke === 1,
+    ending: row.ending === 1,
+    result: row.result,
+    createdAt: row.createdAt,
+    endedAt: row.endedAt,
+    turns,
+  }
+}
+
+export function isCloudCallsFlagOn(env: Env): boolean {
+  const raw = (env.CLOUD_CALLS_ENABLED ?? "").trim().toLowerCase()
+  return raw === "1" || raw === "true" || raw === "on"
+}
+
+export effect function isCloudCallsOpen(env: Env): boolean!! {
+  if (!isCloudCallsFlagOn(env) || !callsCarrierReady(env)) {
+    return false
+  }
+  const desk = try readDesk(env.DB)
+  const flag = try one<{ readonly callsOpen: number }>(env.DB, "SELECT calls_open AS callsOpen FROM desk WHERE id = 1")
+  return !desk.stopped && flag?.callsOpen === 1
+}
+
+effect function assertCloudCallsOpen(env: Env): void!Refused {
+  if (!isCloudCallsFlagOn(env)) {
+    throw new Refused({ code: "NOT_OPEN", why: "Cloud Phone calls are currently disabled behind CLOUD_CALLS_ENABLED." })
+  }
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  const flag = try one<{ readonly callsOpen: number }>(env.DB, "SELECT calls_open AS callsOpen FROM desk WHERE id = 1")
+  if (flag?.callsOpen !== 1 || !callsCarrierReady(env)) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+}
+
+effect function isOnNeverCallList(env: Env, e164: string): boolean!! {
+  const secret = (env.CLOUD_NEVER_KEY ?? "").trim()
+  if (secret.length < SHORTEST_NEVER_SECRET) {
+    return false
+  }
+  const print = try orDie(tryPromise(() => keyedPrint(secret, e164)))
+  const found = try one(env.DB, "SELECT 1 FROM never_call WHERE number_hash = ?", print)
+  return found !== null
+}
+
+function windowStart(now: number, sizeSeconds: number): number {
+  return Math.floor(now / sizeSeconds) * sizeSeconds
+}
+
+effect function readLimitCount(db: D1Database, scope: string, key: string, window: number): number!! {
+  const row = try one<{ readonly count: number }>(
+    db,
+    "SELECT count FROM cloud_call_rate_limits WHERE scope = ? AND key_hash = ? AND window_start = ?",
+    scope,
+    sha256Hex(key),
+    window,
+  )
+  return row?.count ?? 0
+}
+
+effect function incrementLimit(db: D1Database, scope: string, key: string, window: number, limit: number): boolean!! {
+  const updated = try one(
+    db,
+    `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES (?, ?, ?, 1)
+     ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
+    scope,
+    sha256Hex(key),
+    window,
+    limit,
+  )
+  return updated !== null
+}
+
+export effect function mayRing(
+  db: D1Database,
+  callerKey: string,
+  targetNumber: string,
+  now: number,
+  record: boolean,
+): void!Refused {
+  const hourWin = windowStart(now, HOUR_SECONDS)
+  const dayWin = windowStart(now, DAY_SECONDS)
+  const failedToday = try readLimitCount(db, "caller-failed-day", callerKey, dayWin)
+  if (failedToday >= RING_LIMITS.failedCallsPerDay) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many failed calls today. Try again after midnight UTC." })
+  }
+  const callerHash = sha256Hex(callerKey)
+  const targetHash = sha256Hex(targetNumber)
+  const alreadyHitTarget =
+    (try one(
+      db,
+      "SELECT 1 FROM cloud_call_unique_targets WHERE caller_hash = ? AND window_start = ? AND target_hash = ?",
+      callerHash,
+      hourWin,
+      targetHash,
+    )) !== null
+  if (!alreadyHitTarget) {
+    const distinctRow = try one<{ readonly total: number }>(
+      db,
+      "SELECT COUNT(*) AS total FROM cloud_call_unique_targets WHERE caller_hash = ? AND window_start = ?",
+      callerHash,
+      hourWin,
+    )
+    if ((distinctRow?.total ?? 0) >= RING_LIMITS.uniqueTargetsPerHour) {
+      throw new Refused({
+        code: "TOO_OFTEN",
+        why: "Mass outbound calling is blocked. You reached the hourly limit of unique numbers.",
+      })
+    }
+  }
+  const checks = [
+    ["caller-hour", callerKey, hourWin, RING_LIMITS.callerPerHour, "You reached the hourly outbound call limit."],
+    ["caller-day", callerKey, dayWin, RING_LIMITS.callerPerDay, "You reached the daily outbound call limit."],
+    ["caller-number-day", `${callerKey}:${targetNumber}`, dayWin, RING_LIMITS.callerToNumberPerDay, "You already called this number five times today."],
+    ["global-number-day", targetNumber, dayWin, RING_LIMITS.globalToNumberPerDay, "Bluebox has called this number as often as allowed today."],
+  ] as const
+  for (const [scope, key, win, limit, why] of checks) {
+    if (record) {
+      if (!(try incrementLimit(db, scope, key, win, limit))) {
+        throw new Refused({ code: "TOO_OFTEN", why })
+      }
+    } else if ((try readLimitCount(db, scope, key, win)) >= limit) {
+      throw new Refused({ code: "TOO_OFTEN", why })
+    }
+  }
+  if (record && !alreadyHitTarget) {
+    try together(db, [
+      sql(
+        db,
+        "INSERT OR IGNORE INTO cloud_call_unique_targets (caller_hash, window_start, target_hash) VALUES (?, ?, ?)",
+        callerHash,
+        hourWin,
+        targetHash,
+      ),
+    ])
+  }
+}
+
+function mapTriggerError(detail: string): Refused | undefined {
+  if (detail.includes("desk:STOPPED")) return new Refused({ code: "STOPPED" })
+  if (detail.includes("desk:FROZEN")) return new Refused({ code: "FROZEN" })
+  if (detail.includes("desk:NOT_OPEN")) return new Refused({ code: "NOT_OPEN" })
+  if (detail.includes("desk:HOUSE_LIMIT")) return new Refused({ code: "HOUSE_LIMIT" })
+  if (detail.includes("desk:NO_MONEY")) return new Refused({ code: "NO_MONEY" })
+  if (detail.includes("desk:BUSY")) return new Refused({ code: "BUSY", why: "Too many simultaneous calls are already running on this account." })
+  if (detail.includes("desk:NOT_FOUND")) return new Refused({ code: "NOT_FOUND" })
+  return undefined
+}
+
+export effect function getAccountCallSummary(db: D1Database, accountId: string): CloudCallAccountSummary!! {
+  const wallet = try readWallet(db, accountId)
+  const walletLeft = left(wallet)
+  const row = try one<{
+    readonly reservedMicros: number
+    readonly spentMicros: number
+    readonly activeInbound: number
+    readonly activeOutbound: number
+  }>(
+    db,
+    `SELECT reserved_micros AS reservedMicros, spent_micros AS spentMicros,
+       active_inbound AS activeInbound, active_outbound AS activeOutbound
+     FROM cloud_call_accounts WHERE account_id = ?`,
+    accountId,
+  )
+  const reservedMicros = row?.reservedMicros ?? 0
+  const spentMicros = row?.spentMicros ?? 0
+  return {
+    reservedMicros,
+    spentMicros,
+    activeInbound: row?.activeInbound ?? 0,
+    activeOutbound: row?.activeOutbound ?? 0,
+    availableMicros: Math.max(0, walletLeft - reservedMicros - spentMicros),
+  }
+}
+
+effect function reserveCallAtomically(
+  db: D1Database,
+  params: {
+    readonly id: string
+    readonly accountId: string
+    readonly direction: CallDirection
+    readonly carrier: CarrierKind
+    readonly fromNumber: string
+    readonly toNumber: string
+    readonly callerName: string
+    readonly task: string
+    readonly voice: string
+    readonly secretHash: string
+    readonly carrierCallId: string | null
+    readonly reservedMicros: number
+    readonly maxSeconds: number
+    readonly maxBudgetMicros: number
+    readonly now: number
+  },
+): void!Refused {
+  const day = dayOf(params.now)
+  tryPromise(() =>
+    db.batch([
+      sql(db, "INSERT OR IGNORE INTO cloud_call_accounts (account_id) VALUES (?)", params.accountId),
+      sql(
+        db,
+        `INSERT INTO cloud_calls
+           (id, account_id, direction, carrier, from_number, to_number, caller_name, task, voice, status,
+            secret_hash, carrier_call_id, reserved_micros, charged_micros, seconds, max_seconds, day, broke, ending, result, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, 0, 0, ?, ?, 0, 0, '', ?)`,
+        params.id,
+        params.accountId,
+        params.direction,
+        params.carrier,
+        params.fromNumber,
+        params.toNumber,
+        params.callerName,
+        params.task,
+        params.voice,
+        params.secretHash,
+        params.carrierCallId,
+        params.reservedMicros,
+        params.maxSeconds,
+        day,
+        params.now,
+      ),
+      sql(
+        db,
+        `INSERT INTO cloud_call_ledger
+           (call_id, account_id, kind, direction, amount_micros, reserved_micros, max_budget_micros, day, reason, created_at)
+         VALUES (?, ?, 'reserve', ?, ?, ?, ?, ?, 'call_start', ?)`,
+        params.id,
+        params.accountId,
+        params.direction,
+        params.reservedMicros,
+        params.reservedMicros,
+        params.maxBudgetMicros,
+        day,
+        params.now,
+      ),
+    ]),
+  ) catch effect (failure) => {
+    const refused = mapTriggerError(String(failure.cause))
+    if (refused !== undefined) {
+      throw refused
+    }
+    return try Effect.die(failure)
+  }
+}
+
+export effect function settleCall(
+  env: Env,
+  callId: string,
+  ended: {
+    readonly seconds: number
+    readonly status: "done" | "failed"
+    readonly result: string
+    readonly broke?: boolean
+  },
+  now: number,
+): boolean!! {
+  const row = try one<CallRow>(env.DB, `SELECT ${CALL_COLUMNS} FROM cloud_calls WHERE id = ? AND status IN ${RUNNING}`, callId)
+  if (row === null) {
+    return false
+  }
+  const broke = row.broke === 1 || ended.broke === true
+  const boundedSeconds = Math.min(Math.max(Math.floor(ended.seconds), 0), row.maxSeconds)
+  const shouldRollback = broke || ended.status === "failed" || boundedSeconds === 0
+  const chargedMicros = shouldRollback ? 0 : Math.min(row.reservedMicros, boundedSeconds * CLOUD_CALL_RATE_MICROS_PER_SECOND)
+  const finalStatus = shouldRollback ? "failed" : "done"
+  const finalSeconds = shouldRollback ? 0 : boundedSeconds
+  const finalResult =
+    row.result !== ""
+      ? row.result
+      : ended.result !== ""
+        ? ended.result
+        : shouldRollback
+          ? "The call failed on our side and cost nothing."
+          : "The call ended."
+  const ledgerKind = shouldRollback ? "rollback" : "settle"
+  const settled =
+    (tryPromise(() =>
+      env.DB.batch([
+        sql(
+          env.DB,
+          `UPDATE cloud_calls
+           SET status = ?, broke = ?, seconds = ?, charged_micros = ?, ending = 1, result = ?, ended_at = ?
+           WHERE id = ? AND status IN ${RUNNING}`,
+          finalStatus,
+          broke ? 1 : 0,
+          finalSeconds,
+          chargedMicros,
+          finalResult,
+          now,
+          row.id,
+        ),
+        sql(
+          env.DB,
+          `INSERT INTO cloud_call_ledger
+             (call_id, account_id, kind, direction, amount_micros, reserved_micros, max_budget_micros, day, reason, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          row.id,
+          row.accountId,
+          ledgerKind,
+          row.direction,
+          chargedMicros,
+          row.reservedMicros,
+          row.reservedMicros,
+          row.day,
+          broke ? "our_side_failure" : ended.status,
+          now,
+        ),
+      ]),
+    ) |> Effect.as(%, true)) catch () => false
+  if (settled && shouldRollback && row.direction === "outbound") {
+    const account = try one<{ readonly email: string | null }>(env.DB, "SELECT email FROM accounts WHERE id = ?", row.accountId)
+    const callerKey = typeof account?.email === "string" && account.email !== "" ? mailboxOf(account.email) : row.accountId
+    try incrementLimit(env.DB, "caller-failed-day", callerKey, windowStart(now, DAY_SECONDS), RING_LIMITS.failedCallsPerDay + 1)
+  }
+  return settled
+}
+
+export effect function startOutboundCall(
+  env: Env,
+  person: Pick<Person, "accountId" | "email">,
+  input: {
+    readonly to: string
+    readonly task: string
+    readonly callerName: string
+    readonly from?: string
+    readonly voice?: string
+    readonly maxSeconds?: number
+    readonly carrier?: CarrierKind
+  },
+  now: number,
+): { readonly callId: string; readonly carrier: CarrierKind; readonly carrierCallId: string; readonly fromNumber: string; readonly toNumber: string; readonly secret: string }!Refused {
+  try assertCloudCallsOpen(env)
+  const wallet = try workingWallet(env.DB, person.accountId)
+  const dialed = readNumber(input.to)
+  if (!mayDialNumber(dialed)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Bluebox can only call ordinary US and Canada numbers." })
+  }
+  if (try isOnNeverCallList(env, dialed.number)) {
+    throw new Refused({ code: "NOT_ALLOWED", why: "This number asked Bluebox never to call it." })
+  }
+  if (try isOwnBlueboxNumber(env.DB, dialed.number)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Bluebox cannot call its own dedicated number." })
+  }
+  const fromResolved = try resolveOutboundCallerId(env, person.accountId, input.from)
+  const carrier = selectCarrier(env, input.carrier ?? fromResolved.carrier)
+  if (carrier === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const callerKey = person.email.includes("@") ? mailboxOf(person.email) : person.accountId
+  try mayRing(env.DB, callerKey, dialed.number, now, false)
+
+  const maxSeconds = Math.max(MIN_CALL_SECONDS, Math.min(DEFAULT_MAX_CALL_SECONDS, Math.floor(input.maxSeconds ?? DEFAULT_MAX_CALL_SECONDS)))
+  const reservedMicros = maxSeconds * CLOUD_CALL_RATE_MICROS_PER_SECOND
+  const walletLeft = left(wallet)
+  const callId = `call_${newCallId()}`
+  const secret = newCallId()
+  const secretHash = sha256Hex(secret)
+
+  try reserveCallAtomically(env.DB, {
+    id: callId,
+    accountId: person.accountId,
+    direction: "outbound",
+    carrier: carrier.kind,
+    fromNumber: fromResolved.e164,
+    toNumber: dialed.number,
+    callerName: input.callerName.trim(),
+    task: input.task.trim(),
+    voice: (input.voice ?? "ready").trim() || "ready",
+    secretHash,
+    carrierCallId: null,
+    reservedMicros,
+    maxSeconds,
+    maxBudgetMicros: walletLeft,
+    now,
+  })
+
+  const origin = new URL(env.CLOUD_PUBLIC_URL).origin
+  const streamUrl = `${origin.replace(/^http/i, "ws")}/carrier/stream/${callId}`
+  const statusWebhookUrl = `${origin}/carrier/status/${carrier.kind}/${callId}`
+
+  const placed =
+    (effect {
+      try mayRing(env.DB, callerKey, dialed.number, now, true)
+      return try carrier.placeCall(env, {
+        callId,
+        to: dialed.number,
+        from: fromResolved.e164,
+        streamUrl,
+        statusWebhookUrl,
+        secret,
+        maxSeconds,
+      })
+    }) catch effect (refused) => {
+      try settleCall(
+        env,
+        callId,
+        { seconds: 0, status: "failed", result: "The call could not be placed. It cost nothing.", broke: true },
+        now,
+      )
+      throw refused
+    }
+
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `UPDATE cloud_calls
+       SET carrier_call_id = COALESCE(carrier_call_id, ?),
+           status = CASE status WHEN 'starting' THEN 'ringing' ELSE status END
+       WHERE id = ? AND status IN ${RUNNING}`,
+      placed.carrierCallId,
+      callId,
+    ),
+  ])
+  return {
+    callId,
+    carrier: carrier.kind,
+    carrierCallId: placed.carrierCallId,
+    fromNumber: fromResolved.e164,
+    toNumber: dialed.number,
+    secret,
+  }
+}
+
+export effect function acceptInboundCall(
+  env: Env,
+  input: {
+    readonly carrier: CarrierKind
+    readonly fromNumber: string
+    readonly toNumber: string
+    readonly carrierCallId: string
+    readonly callerName?: string
+  },
+  now: number,
+): { readonly callId: string; readonly accountId: string; readonly secret: string; readonly xml: string }!Refused {
+  try assertCloudCallsOpen(env)
+  const ownerNumber = try resolveInboundOwner(env.DB, input.toNumber)
+  if (ownerNumber === null) {
+    throw new Refused({ code: "NOT_FOUND", why: "No active Bluebox dedicated number matches that inbound line." })
+  }
+  const wallet = try workingWallet(env.DB, ownerNumber.accountId)
+  const walletLeft = left(wallet)
+  const maxSeconds = DEFAULT_INBOUND_MAX_SECONDS
+  const reservedMicros = maxSeconds * CLOUD_CALL_RATE_MICROS_PER_SECOND
+  const callId = `call_${newCallId()}`
+  const secret = newCallId()
+  const secretHash = sha256Hex(secret)
+  const fromDialed = readNumber(input.fromNumber)
+  const cleanFrom = fromDialed.number !== "" ? fromDialed.number : "unknown"
+
+  try reserveCallAtomically(env.DB, {
+    id: callId,
+    accountId: ownerNumber.accountId,
+    direction: "inbound",
+    carrier: input.carrier,
+    fromNumber: cleanFrom,
+    toNumber: ownerNumber.e164,
+    callerName: (input.callerName ?? "").trim(),
+    task: "Answer this missed call, find out who is calling and why, and offer a callback.",
+    voice: "ready",
+    secretHash,
+    carrierCallId: input.carrierCallId !== "" ? input.carrierCallId : null,
+    reservedMicros,
+    maxSeconds,
+    maxBudgetMicros: walletLeft,
+    now,
+  })
+
+  try together(env.DB, [
+    sql(env.DB, "UPDATE cloud_calls SET status = 'ringing' WHERE id = ? AND status = 'starting'", callId),
+  ])
+
+  const origin = new URL(env.CLOUD_PUBLIC_URL).origin
+  const streamUrl = `${origin.replace(/^http/i, "ws")}/carrier/stream/${callId}`
+  const xml = carrierByKind(input.carrier).buildStreamXml({
+    streamUrl,
+    callId,
+    secret,
+    direction: "inbound",
+  })
+  return { callId, accountId: ownerNumber.accountId, secret, xml }
+}
+
+export effect function hangUpCloudCall(env: Env, accountId: string, callId: string): void!Refused {
+  const row = try one<{ readonly carrier: CarrierKind; readonly carrierCallId: string | null }>(
+    env.DB,
+    `SELECT carrier, carrier_call_id AS carrierCallId FROM cloud_calls WHERE id = ? AND account_id = ?`,
+    callId,
+    accountId,
+  )
+  if (row === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `UPDATE cloud_calls SET ending = 1, result = CASE WHEN result = '' THEN 'You ended the call.' ELSE result END
+       WHERE id = ? AND status IN ${RUNNING}`,
+      callId,
+    ),
+  ])
+  if (row.carrierCallId !== null) {
+    try carrierByKind(row.carrier).hangUp(env, row.carrierCallId)
+  }
+}
+
+export effect function sendCloudCallDtmf(env: Env, accountId: string, callId: string, digits: string): void!Refused {
+  const row = try one<{ readonly carrier: CarrierKind; readonly carrierCallId: string | null; readonly status: string }>(
+    env.DB,
+    "SELECT carrier, carrier_call_id AS carrierCallId, status FROM cloud_calls WHERE id = ? AND account_id = ?",
+    callId,
+    accountId,
+  )
+  if (row === null || row.carrierCallId === null || (row.status !== "talking" && row.status !== "ringing")) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  try carrierByKind(row.carrier).sendDtmf(env, row.carrierCallId, digits)
+}
+
+export effect function getCloudCall(db: D1Database, accountId: string, callId: string): (CloudCallRecord | null)!! {
+  const row = try one<CallRow>(db, `SELECT ${CALL_COLUMNS} FROM cloud_calls WHERE id = ? AND account_id = ?`, callId, accountId)
+  if (row === null) {
+    return null
+  }
+  const turns = try many<CallTurn>(db, "SELECT who, words FROM cloud_call_turns WHERE call_id = ? ORDER BY turn ASC", row.id)
+  return mapCall(row, turns)
+}
+
+export effect function listCloudCalls(db: D1Database, accountId: string, limit = 50): readonly CloudCallRecord[]!! {
+  const rows = try many<CallRow>(
+    db,
+    `SELECT ${CALL_COLUMNS} FROM cloud_calls WHERE account_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+    accountId,
+    limit,
+  )
+  if (rows.length === 0) {
+    return []
+  }
+  const turns = try many<{ readonly callId: string; readonly who: CallTurn["who"]; readonly words: string }>(
+    db,
+    `SELECT call_id AS callId, who, words FROM cloud_call_turns
+     WHERE call_id IN (SELECT id FROM cloud_calls WHERE account_id = ? ORDER BY created_at DESC, id DESC LIMIT ?)
+     ORDER BY call_id, turn ASC`,
+    accountId,
+    limit,
+  )
+  return rows.map((row) =>
+    mapCall(
+      row,
+      turns.filter((turn) => turn.callId === row.id).map(({ who, words }) => ({ who, words })),
+    ),
+  )
+}

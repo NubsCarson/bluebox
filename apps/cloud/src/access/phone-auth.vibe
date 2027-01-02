@@ -1,0 +1,461 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/free.md, "Story: Try one real call before I pay"
+import type { D1Database } from "@cloudflare/workers-types"
+import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core"
+import { selectCarrier } from "../calls/carrier.vibe"
+import { mayDialNumber, readNumber } from "../calls/number.vibe"
+import { newCallId, newVerificationCode, sameText } from "../calls/outside.ts"
+import { one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { readDesk } from "../money/gate.vibe"
+import { cameFromOurPages } from "../session.vibe"
+import { addKey, bearerOf } from "./account.vibe"
+import { newId } from "./secrets.ts"
+import { openSession } from "./sign-in.vibe"
+import { visitor } from "./tries.vibe"
+
+const HOUR_SECONDS = 3_600
+const OTP_TTL_SECONDS = 600
+const HANDOFF_TTL_SECONDS = 600
+const MAX_OTP_GUESSES = 5
+const PHONE_STARTS_PER_HOUR = 3
+const IP_STARTS_PER_HOUR = 10
+const IP_VERIFIES_PER_HOUR = 30
+const IP_HANDOFFS_PER_HOUR = 20
+const PAIR_CODE_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
+const PROOF_PATTERN = /^[0-9a-f]{64}$/
+
+export interface SmsSender {
+  readonly sendOtp: (env: Env, toE164: string, code: string) => void!Refused
+}
+
+export const carrierSmsSender: SmsSender = {
+  sendOtp: effect (env, toE164, code) => {
+    const carrier = selectCarrier(env)
+    if (carrier === undefined) {
+      throw new Refused({ code: "NOT_OPEN", why: "SMS verification carrier is not configured." })
+    }
+    try carrier.sendVerificationCode(env, toE164, code, "sms")
+  },
+}
+
+export function maskPhoneNumber(e164: string): string {
+  if (/^\+1\d{10}$/.test(e164)) {
+    return `+1\u2022\u2022\u2022${e164.slice(5)}`
+  }
+  const tail = e164.slice(-4)
+  return `+\u2022\u2022\u2022${tail}`
+}
+
+export effect function phoneHashOf(db: D1Database, e164: string): string!! {
+  const row = try one<{ readonly value: string }>(db, "SELECT value FROM mark_key WHERE id = 1")
+  return sha256Hex(`${row?.value ?? ""}:phone:${e164}`)
+}
+
+effect function consumeRateBucket(db: D1Database, scope: string, key: string, now: number, limit: number): boolean!! {
+  const windowStart = Math.floor(now / HOUR_SECONDS) * HOUR_SECONDS
+  const updated = try one(
+    db,
+    `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES (?, ?, ?, 1)
+     ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
+    scope,
+    sha256Hex(key),
+    windowStart,
+    limit,
+  )
+  return updated !== null
+}
+
+effect function assertBrowserAirgap(asked: Asked): void!Refused {
+  if (bearerOf(asked.request) !== "" || !cameFromOurPages(asked)) {
+    throw new Refused({
+      code: "NOT_ALLOWED",
+      why: "Phone verification must be completed directly in the user's browser, never by an agent.",
+    })
+  }
+}
+
+export effect function initAgentPhoneHandoff(
+  asked: Asked,
+  proofHash: string,
+): { readonly pairCode: string; readonly verifyUrl: string; readonly expiresAt: number }!Refused {
+  const { env, now } = asked
+  if (!PROOF_PATTERN.test(proofHash)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "A 64-hex SHA-256 proof hash is required." })
+  }
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (!(try consumeRateBucket(env.DB, "phone-auth-handoff-ip", visitor(asked), now, IP_HANDOFFS_PER_HOUR))) {
+    throw new Refused({ code: "TOO_OFTEN" })
+  }
+  const pairCode = `pair_${newCallId().slice(0, 24)}`
+  const expiresAt = now + HANDOFF_TTL_SECONDS
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO phone_auth_agent_handoffs (pair_code, proof_hash, status, created_at, expires_at)
+       VALUES (?, ?, 'pending', ?, ?)`,
+      pairCode,
+      proofHash,
+      now,
+      expiresAt,
+    ),
+  ])
+  const origin = new URL(env.CLOUD_PUBLIC_URL).origin
+  return {
+    pairCode,
+    verifyUrl: `${origin}/sign-in/phone?pair=${pairCode}`,
+    expiresAt,
+  }
+}
+
+export effect function startPhoneAuth(
+  asked: Asked,
+  input: { readonly phone: string; readonly agentPairCode?: string },
+  sender: SmsSender = carrierSmsSender,
+): { readonly challengeId: string; readonly phoneMasked: string; readonly expiresAt: number }!Refused {
+  const { env, now } = asked
+  try assertBrowserAirgap(asked)
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  const dialed = readNumber(input.phone)
+  if (!mayDialNumber(dialed)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US or Canada phone number in E.164 format." })
+  }
+  const pairCode = input.agentPairCode?.trim()
+  if (pairCode !== undefined && pairCode !== "" && !PAIR_CODE_PATTERN.test(pairCode)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Invalid agent pairing code format." })
+  }
+  const ip = visitor(asked)
+  if (!(try consumeRateBucket(env.DB, "phone-auth-ip-hour", ip, now, IP_STARTS_PER_HOUR))) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many verification requests from this network. Wait an hour." })
+  }
+  const phoneHash = try phoneHashOf(env.DB, dialed.number)
+  if (!(try consumeRateBucket(env.DB, "phone-auth-phone-hour", phoneHash, now, PHONE_STARTS_PER_HOUR))) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many codes sent to this number. Wait an hour and try again." })
+  }
+  const challengeId = `pauth_${newCallId()}`
+  const code = newVerificationCode()
+  const codeHash = sha256Hex(`${challengeId}:${code}`)
+  const phoneMasked = maskPhoneNumber(dialed.number)
+  const expiresAt = now + OTP_TTL_SECONDS
+
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO phone_auth_codes
+         (id, phone_hash, phone_e164, phone_masked, code_hash, tries, agent_pair_code, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      challengeId,
+      phoneHash,
+      dialed.number,
+      phoneMasked,
+      codeHash,
+      pairCode && pairCode !== "" ? pairCode : null,
+      now,
+      expiresAt,
+    ),
+  ])
+  try sender.sendOtp(env, dialed.number, code)
+  return { challengeId, phoneMasked, expiresAt }
+}
+
+interface TakenPhoneChallenge {
+  readonly phoneHash: string
+  readonly phoneE164: string
+  readonly phoneMasked: string
+  readonly codeHash: string
+  readonly agentPairCode: string | null
+  readonly tries: number
+}
+
+export interface VerifiedPhoneAuthResult {
+  readonly accountId: string
+  readonly isNewAccount: boolean
+  readonly phoneMasked: string
+  readonly verifiedCallerId: string
+  readonly freeCallEligible: boolean
+  readonly agentPaired: boolean
+  readonly cookie: string
+}
+
+effect function activateVerifiedCallerId(
+  env: Env,
+  accountId: string,
+  e164: string,
+  now: number,
+): void!! {
+  const existing = try one<{ readonly id: string }>(
+    env.DB,
+    `SELECT id FROM cloud_phone_numbers
+     WHERE account_id = ? AND e164 = ? AND kind = 'verified_caller_id' AND status = 'active'`,
+    accountId,
+    e164,
+  )
+  if (existing !== null) {
+    try together(env.DB, [sql(env.DB, "UPDATE cloud_phone_numbers SET verified_at = ? WHERE id = ?", now, existing.id)])
+    return
+  }
+  const carrierKind = selectCarrier(env)?.kind ?? "telnyx"
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO cloud_phone_numbers
+         (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+       VALUES (?, ?, ?, 'verified_caller_id', ?, NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+      `num_${newCallId()}`,
+      accountId,
+      e164,
+      carrierKind,
+      now,
+      now,
+    ),
+  ])
+}
+
+effect function completeAgentHandoff(db: D1Database, pairCode: string, accountId: string, now: number): boolean!! {
+  const [updated = 0] = try together(db, [
+    sql(
+      db,
+      `UPDATE phone_auth_agent_handoffs
+       SET status = 'verified', account_id = ?, verified_at = ?
+       WHERE pair_code = ? AND status = 'pending' AND expires_at > ?`,
+      accountId,
+      now,
+      pairCode,
+      now,
+    ),
+  ])
+  if (updated === 1) {
+    return true
+  }
+  const existing = try one<{ readonly status: string }>(
+    db,
+    "SELECT status FROM phone_auth_agent_handoffs WHERE pair_code = ?",
+    pairCode,
+  )
+  if (existing !== null) {
+    return false
+  }
+  try together(db, [
+    sql(
+      db,
+      `INSERT OR IGNORE INTO phone_auth_agent_handoffs
+         (pair_code, proof_hash, account_id, status, created_at, verified_at, expires_at)
+       VALUES (?, '', ?, 'verified', ?, ?, ?)`,
+      pairCode,
+      accountId,
+      now,
+      now,
+      now + HANDOFF_TTL_SECONDS,
+    ),
+  ])
+  return true
+}
+
+export effect function verifyPhoneAuth(
+  asked: Asked,
+  input: { readonly challengeId: string; readonly code: string },
+): VerifiedPhoneAuthResult!Refused {
+  const { env, now } = asked
+  try assertBrowserAirgap(asked)
+  if (!(try consumeRateBucket(env.DB, "phone-auth-verify-ip", visitor(asked), now, IP_VERIFIES_PER_HOUR))) {
+    throw new Refused({ code: "TOO_OFTEN" })
+  }
+  const code = input.code.trim()
+  if (!/^\d{6}$/.test(code)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Enter the 6-digit SMS code." })
+  }
+  const taken = try one<TakenPhoneChallenge>(
+    env.DB,
+    `UPDATE phone_auth_codes
+     SET tries = tries + 1
+     WHERE id = ? AND used_at IS NULL AND tries < ? AND expires_at > ?
+     RETURNING phone_hash AS phoneHash, phone_e164 AS phoneE164, phone_masked AS phoneMasked,
+               code_hash AS codeHash, agent_pair_code AS agentPairCode, tries`,
+    input.challengeId,
+    MAX_OTP_GUESSES,
+    now,
+  )
+  if (taken === null) {
+    const prior = try one<{ readonly tries: number; readonly usedAt: number | null; readonly expiresAt: number }>(
+      env.DB,
+      "SELECT tries, used_at AS usedAt, expires_at AS expiresAt FROM phone_auth_codes WHERE id = ?",
+      input.challengeId,
+    )
+    if (prior !== null && prior.usedAt === null && prior.tries >= MAX_OTP_GUESSES) {
+      throw new Refused({ code: "TOO_OFTEN", why: "Too many wrong codes. Request a new SMS code." })
+    }
+    throw new Refused({ code: "NOT_ALLOWED", why: "This verification code is invalid, expired, or already used." })
+  }
+  const expectedHash = sha256Hex(`${input.challengeId}:${code}`)
+  if (!sameText(taken.codeHash, expectedHash)) {
+    if (taken.tries >= MAX_OTP_GUESSES) {
+      throw new Refused({ code: "TOO_OFTEN", why: "Too many wrong codes. Request a new SMS code." })
+    }
+    throw new Refused({ code: "BAD_REQUEST", why: "Incorrect verification code." })
+  }
+
+  const [consumed = 0] = try together(env.DB, [
+    sql(env.DB, "UPDATE phone_auth_codes SET used_at = ?, phone_e164 = '' WHERE id = ? AND used_at IS NULL", now, input.challengeId),
+  ])
+  if (consumed !== 1) {
+    throw new Refused({ code: "NOT_ALLOWED", why: "This verification code was already used." })
+  }
+
+  const existingAccount = try one<{ readonly id: string; readonly closedAt: number | null }>(
+    env.DB,
+    "SELECT id, closed_at AS closedAt FROM accounts WHERE phone_hash = ?",
+    taken.phoneHash,
+  )
+  let accountId: string
+  let isNewAccount = false
+  if (existingAccount !== null) {
+    if (existingAccount.closedAt !== null) {
+      throw new Refused({ code: "FROZEN", why: "This phone number belongs to a closed account." })
+    }
+    accountId = existingAccount.id
+    try together(env.DB, [
+      sql(
+        env.DB,
+        "UPDATE accounts SET phone_masked = ?, phone_verified_at = ? WHERE id = ?",
+        taken.phoneMasked,
+        now,
+        accountId,
+      ),
+    ])
+  } else {
+    accountId = newId("acc")
+    isNewAccount = true
+    try together(env.DB, [
+      sql(
+        env.DB,
+        `INSERT INTO accounts (id, email, created_at, agreed_version, agreed_at, phone_hash, phone_masked, phone_verified_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`,
+        accountId,
+        now,
+        CLOUD_WORDS_VERSION,
+        now,
+        taken.phoneHash,
+        taken.phoneMasked,
+        now,
+      ),
+      sql(
+        env.DB,
+        "INSERT INTO projects (id, account_id, name, created_at) VALUES (?, ?, 'My project', ?)",
+        newId("prj"),
+        accountId,
+        now,
+      ),
+    ])
+  }
+
+  try activateVerifiedCallerId(env, accountId, taken.phoneE164, now)
+
+  const [freeGranted = 0] = try together(env.DB, [
+    sql(
+      env.DB,
+      "INSERT OR IGNORE INTO phone_free_call_grants (phone_hash, account_id, granted_at) VALUES (?, ?, ?)",
+      taken.phoneHash,
+      accountId,
+      now,
+    ),
+  ])
+
+  let agentPaired = false
+  if (taken.agentPairCode !== null) {
+    agentPaired = try completeAgentHandoff(env.DB, taken.agentPairCode, accountId, now)
+  }
+
+  const cookie = try openSession(env, accountId, now)
+  return {
+    accountId,
+    isNewAccount,
+    phoneMasked: taken.phoneMasked,
+    verifiedCallerId: taken.phoneMasked,
+    freeCallEligible: freeGranted === 1,
+    agentPaired,
+    cookie,
+  }
+}
+
+export effect function claimAgentPhoneHandoff(
+  asked: Asked,
+  input: { readonly pairCode: string; readonly secret: string },
+): { readonly ok: true; readonly accountId: string; readonly apiKey: string; readonly verifiedCallerIdReady: true }!Refused {
+  const { env, now } = asked
+  if (!PAIR_CODE_PATTERN.test(input.pairCode) || input.secret.trim() === "") {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  const proof = sha256Hex(input.secret.trim())
+  const row = try one<{ readonly accountId: string }>(
+    env.DB,
+    `UPDATE phone_auth_agent_handoffs
+     SET status = 'claimed', claimed_at = ?
+     WHERE pair_code = ? AND status = 'verified' AND proof_hash = ? AND expires_at > ? AND account_id IS NOT NULL
+     RETURNING account_id AS accountId`,
+    now,
+    input.pairCode,
+    proof,
+    now,
+  )
+  if (row === null) {
+    throw new Refused({ code: "NOT_ALLOWED", why: "Pairing session is pending, expired, invalid, or already claimed." })
+  }
+  const project = try one<{ readonly id: string }>(
+    env.DB,
+    "SELECT id FROM projects WHERE account_id = ? ORDER BY created_at, id LIMIT 1",
+    row.accountId,
+  )
+  if (project === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  const apiKey = try addKey(env.DB, project.id, "Paired Agent", now, false)
+  return {
+    ok: true,
+    accountId: row.accountId,
+    apiKey,
+    verifiedCallerIdReady: true,
+  }
+}
+
+effect function handlePhoneStart(asked: Asked): Response!Refused {
+  const fields = try readFields(asked.request)
+  const phone = try textField(fields, "phone", 40)
+  const agentPairCode = typeof fields.agentPairCode === "string" && fields.agentPairCode.trim() !== "" ? fields.agentPairCode.trim() : undefined
+  const started = try startPhoneAuth(asked, { phone, ...(agentPairCode === undefined ? {} : { agentPairCode }) })
+  return json(200, started)
+}
+
+effect function handlePhoneVerify(asked: Asked): Response!Refused {
+  const fields = try readFields(asked.request)
+  const challengeId = try textField(fields, "challengeId", 128)
+  const code = try textField(fields, "code", 16)
+  const result = try verifyPhoneAuth(asked, { challengeId, code })
+  const { cookie, ...body } = result
+  return json(200, body, { "set-cookie": cookie })
+}
+
+effect function handleAgentInit(asked: Asked): Response!Refused {
+  const fields = try readFields(asked.request)
+  const proof = try textField(fields, "proof", 128)
+  return json(200, try initAgentPhoneHandoff(asked, proof))
+}
+
+effect function handleAgentClaim(asked: Asked): Response!Refused {
+  const fields = try readFields(asked.request)
+  const pairCode = try textField(fields, "pairCode", 64)
+  const secret = try textField(fields, "secret", 200)
+  return json(200, try claimAgentPhoneHandoff(asked, { pairCode, secret }))
+}
+
+export const phoneAuthRoutes: readonly PlainRoute[] = [
+  { method: "POST", path: "/api/cloud/auth/phone/start", run: handlePhoneStart },
+  { method: "POST", path: "/api/cloud/auth/phone/verify", run: handlePhoneVerify },
+  { method: "POST", path: "/api/cloud/auth/phone/agent/init", run: handleAgentInit },
+  { method: "POST", path: "/api/cloud/auth/phone/agent/claim", run: handleAgentClaim },
+]

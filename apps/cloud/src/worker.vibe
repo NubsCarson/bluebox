@@ -5,6 +5,7 @@ import { answer } from "./router.vibe"
 import { look } from "./watch/watch.vibe"
 
 export { Box } from "./links/box.vibe"
+export { CallRoom } from "./calls/room.vibe"
 
 export default {
   fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {

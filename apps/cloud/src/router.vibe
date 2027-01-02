@@ -1,7 +1,9 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { OpenCalls, PersonCalls } from "@bluebox/core"
 import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
+import { phoneAuthRoutes } from "./access/phone-auth.vibe"
 import { brainRoutes } from "./brain/calls.vibe"
+import { cloudCallRoutes } from "./calls/calls.vibe"
 import type { Env } from "./env.vibe"
 import { findRoutes } from "./find/calls.vibe"
 import { freeRoutes } from "./free/calls.vibe"
@@ -82,6 +84,8 @@ const routes: readonly PlainRoute[] = [
   ...neverRoutes,
   ...watchRoutes,
   ...voiceRoutes,
+  ...cloudCallRoutes,
+  ...phoneAuthRoutes,
   ...Object.entries(openCalls).map(([name, run]): PlainRoute => ({
     ...split(name),
     run: (asked) => asAnyone(asked, run),

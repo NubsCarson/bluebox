@@ -1,0 +1,283 @@
+// spec/cloud/money.md, "Story: Pay first, then use"
+import crypto from "node:crypto";
+import { standIn, type Heard, type Said, type StandIn } from "./stand-in.ts";
+
+export const TELNYX_KEY = "fake-telnyx-key";
+export const TELNYX_CONNECTION = "conn-fake-1";
+export const TELNYX_FROM = "+14155550100";
+export const TWILIO_SID = "AC00000000000000000000000000000001";
+export const TWILIO_TOKEN = "fake-twilio-auth-token";
+export const TWILIO_FROM = "+14155550109";
+
+export interface PlacedCarrierCall {
+  readonly carrier: "telnyx" | "twilio";
+  readonly carrierCallId: string;
+  readonly to: string;
+  readonly from: string;
+  readonly streamUrl: string;
+  readonly hasRecordParam: boolean;
+  readonly rawBody: string;
+}
+
+export interface SentVerificationCode {
+  readonly carrier: "telnyx" | "twilio";
+  readonly to: string;
+  readonly code: string;
+  readonly channel: "sms" | "voice";
+}
+
+export interface FakeCarrierServer extends StandIn {
+  readonly telnyxPublicKeyPem: string;
+  readonly placedCalls: PlacedCarrierCall[];
+  readonly hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[];
+  readonly dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[];
+  readonly verificationCodes: SentVerificationCode[];
+  readonly provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[];
+  readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
+  readonly failNextPlaceCall: (count?: number) => void;
+  readonly signTelnyx: (rawBody: string, timestamp: number) => Readonly<Record<string, string>>;
+  readonly signTwilio: (fullUrl: string, params: URLSearchParams) => string;
+  readonly envVars: () => Readonly<Record<string, string>>;
+}
+
+function extractSixDigitCode(text: string): string {
+  const spaced = /(\d) (\d) (\d) (\d) (\d) (\d)/.exec(text);
+  if (spaced) return `${spaced[1]}${spaced[2]}${spaced[3]}${spaced[4]}${spaced[5]}${spaced[6]}`;
+  return /\b(\d{6})\b/.exec(text)?.[1] ?? "";
+}
+
+function asStr(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+export async function startFakeCarrier(): Promise<FakeCarrierServer> {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const telnyxPublicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const placedCalls: PlacedCarrierCall[] = [];
+  const hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[] = [];
+  const dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[] = [];
+  const verificationCodes: SentVerificationCode[] = [];
+  const provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[] = [];
+  const released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[] = [];
+  let seq = 0;
+  let numSeq = 2000;
+  let failPlaceRemaining = 0;
+
+  const handleTelnyx = (heard: Heard): Said => {
+    if (heard.bearer !== TELNYX_KEY) return { status: 401, body: JSON.stringify({ errors: [{ code: "10009" }] }) };
+    const raw = heard.body.toString("utf8");
+    const pathname = new URL(heard.path, "http://127.0.0.1").pathname;
+
+    if (heard.method === "POST" && pathname === "/v2/calls") {
+      const payload = JSON.parse(raw) as Readonly<Record<string, unknown>>;
+      if (typeof payload.text === "string" && payload.stream_url === undefined) {
+        verificationCodes.push({
+          carrier: "telnyx",
+          to: asStr(payload.to),
+          code: extractSixDigitCode(payload.text),
+          channel: "voice",
+        });
+        return { body: JSON.stringify({ data: { call_control_id: `v3:telnyx-ver-${String((seq += 1))}` } }) };
+      }
+      if (failPlaceRemaining > 0) {
+        failPlaceRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ errors: [{ code: "50300", detail: "simulated carrier outage" }] }) };
+      }
+      const id = `v3:telnyx-call-${String((seq += 1))}`;
+      placedCalls.push({
+        carrier: "telnyx",
+        carrierCallId: id,
+        to: asStr(payload.to),
+        from: asStr(payload.from),
+        streamUrl: asStr(payload.stream_url),
+        hasRecordParam: "record" in payload || "record_channels" in payload || "Record" in payload,
+        rawBody: raw,
+      });
+      return { body: JSON.stringify({ data: { call_control_id: id } }) };
+    }
+
+    if (heard.method === "POST" && pathname === "/v2/messages") {
+      const payload = JSON.parse(raw) as Readonly<Record<string, unknown>>;
+      verificationCodes.push({
+        carrier: "telnyx",
+        to: asStr(payload.to),
+        code: extractSixDigitCode(asStr(payload.text)),
+        channel: "sms",
+      });
+      return { body: JSON.stringify({ data: { id: `msg-${String((seq += 1))}` } }) };
+    }
+
+    const hangupMatch = /^\/v2\/calls\/([^/]+)\/actions\/hangup$/.exec(pathname);
+    if (heard.method === "POST" && hangupMatch?.[1]) {
+      hungUp.push({ carrier: "telnyx", carrierCallId: decodeURIComponent(hangupMatch[1]) });
+      return { body: JSON.stringify({ data: { result: "ok" } }) };
+    }
+
+    const dtmfMatch = /^\/v2\/calls\/([^/]+)\/actions\/send_dtmf$/.exec(pathname);
+    if (heard.method === "POST" && dtmfMatch?.[1]) {
+      const payload = JSON.parse(raw) as { readonly digits?: unknown };
+      dtmfSent.push({
+        carrier: "telnyx",
+        carrierCallId: decodeURIComponent(dtmfMatch[1]),
+        digits: asStr(payload.digits),
+      });
+      return { body: JSON.stringify({ data: { result: "ok" } }) };
+    }
+
+    if (heard.method === "GET" && pathname === "/v2/available_phone_numbers") {
+      const url = new URL(heard.path, "http://127.0.0.1");
+      const area = url.searchParams.get("filter[national_destination_code]") ?? "415";
+      numSeq += 1;
+      const e164 = `+1${area}555${String(numSeq).slice(-4)}`;
+      return { body: JSON.stringify({ data: [{ phone_number: e164 }] }) };
+    }
+
+    if (heard.method === "POST" && pathname === "/v2/number_orders") {
+      const payload = JSON.parse(raw) as { readonly phone_numbers?: readonly { readonly phone_number?: string }[] };
+      const e164 = payload.phone_numbers?.[0]?.phone_number ?? "";
+      const carrierNumberId = `tnx-num-${String((seq += 1))}`;
+      provisioned.push({ carrier: "telnyx", e164, carrierNumberId });
+      return { body: JSON.stringify({ data: { id: carrierNumberId, phone_numbers: [{ phone_number: e164 }] } }) };
+    }
+
+    const delNum = /^\/v2\/phone_numbers\/([^/]+)$/.exec(pathname);
+    if (heard.method === "DELETE" && delNum?.[1]) {
+      released.push({ carrier: "telnyx", carrierNumberId: decodeURIComponent(delNum[1]) });
+      return { status: 204, body: "" };
+    }
+
+    return { status: 404, body: JSON.stringify({ error: "not_found" }) };
+  };
+
+  const handleTwilio = (heard: Heard): Said => {
+    const expectedAuth = `Basic ${Buffer.from(`${TWILIO_SID}:${TWILIO_TOKEN}`, "utf8").toString("base64")}`;
+    if (heard.headers.authorization !== expectedAuth) return { status: 401, body: JSON.stringify({ message: "Unauthorized" }) };
+    const raw = heard.body.toString("utf8");
+    const pathname = new URL(heard.path, "http://127.0.0.1").pathname;
+    const prefix = `/2010-04-01/Accounts/${TWILIO_SID}/`;
+    if (!pathname.startsWith(prefix)) return { status: 404, body: "{}" };
+    const rest = pathname.slice(prefix.length);
+
+    if (heard.method === "POST" && rest === "Calls.json") {
+      const form = new URLSearchParams(raw);
+      const twiml = form.get("Twiml") ?? "";
+      if (twiml.includes("verification code")) {
+        verificationCodes.push({
+          carrier: "twilio",
+          to: form.get("To") ?? "",
+          code: extractSixDigitCode(twiml),
+          channel: "voice",
+        });
+        return { body: JSON.stringify({ sid: `CA${String((seq += 1)).padStart(16, "0")}` }) };
+      }
+      if (failPlaceRemaining > 0) {
+        failPlaceRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ message: "simulated twilio outage" }) };
+      }
+      const sid = `CA${String((seq += 1)).padStart(16, "0")}`;
+      const streamMatch = /url="([^"]+)"/.exec(twiml);
+      placedCalls.push({
+        carrier: "twilio",
+        carrierCallId: sid,
+        to: form.get("To") ?? "",
+        from: form.get("From") ?? "",
+        streamUrl: streamMatch?.[1] ?? "",
+        hasRecordParam: form.has("Record") || form.has("RecordingStatusCallback") || /<Record\b/i.test(twiml),
+        rawBody: raw,
+      });
+      return { body: JSON.stringify({ sid }) };
+    }
+
+    if (heard.method === "POST" && rest === "Messages.json") {
+      const form = new URLSearchParams(raw);
+      verificationCodes.push({
+        carrier: "twilio",
+        to: form.get("To") ?? "",
+        code: extractSixDigitCode(form.get("Body") ?? ""),
+        channel: "sms",
+      });
+      return { body: JSON.stringify({ sid: `SM${String((seq += 1)).padStart(16, "0")}` }) };
+    }
+
+    const callMatch = /^Calls\/([^/]+)\.json$/.exec(rest);
+    if (heard.method === "POST" && callMatch?.[1]) {
+      const form = new URLSearchParams(raw);
+      const sid = decodeURIComponent(callMatch[1]);
+      if (form.get("Status") === "completed") {
+        hungUp.push({ carrier: "twilio", carrierCallId: sid });
+      }
+      const twiml = form.get("Twiml") ?? "";
+      const playMatch = /digits="([^"]+)"/.exec(twiml);
+      if (playMatch?.[1]) {
+        dtmfSent.push({ carrier: "twilio", carrierCallId: sid, digits: playMatch[1] });
+      }
+      return { body: JSON.stringify({ sid, status: form.get("Status") ?? "in-progress" }) };
+    }
+
+    if (heard.method === "GET" && rest === "AvailablePhoneNumbers/US/Local.json") {
+      const area = new URL(heard.path, "http://127.0.0.1").searchParams.get("AreaCode") ?? "628";
+      numSeq += 1;
+      const e164 = `+1${area}555${String(numSeq).slice(-4)}`;
+      return { body: JSON.stringify({ available_phone_numbers: [{ phone_number: e164 }] }) };
+    }
+
+    if (heard.method === "POST" && rest === "IncomingPhoneNumbers.json") {
+      const form = new URLSearchParams(raw);
+      const e164 = form.get("PhoneNumber") ?? "";
+      const sid = `PN${String((seq += 1)).padStart(16, "0")}`;
+      provisioned.push({ carrier: "twilio", e164, carrierNumberId: sid });
+      return { body: JSON.stringify({ sid, phone_number: e164 }) };
+    }
+
+    const delNum = /^IncomingPhoneNumbers\/([^/]+)\.json$/.exec(rest);
+    if (heard.method === "DELETE" && delNum?.[1]) {
+      released.push({ carrier: "twilio", carrierNumberId: decodeURIComponent(delNum[1]) });
+      return { status: 204, body: "" };
+    }
+
+    return { status: 404, body: "{}" };
+  };
+
+  const server = await standIn((heard: Heard) => {
+    if (heard.path.startsWith("/v2/")) return handleTelnyx(heard);
+    if (heard.path.startsWith("/2010-04-01/")) return handleTwilio(heard);
+    return { status: 404, body: "{}" };
+  });
+
+  return {
+    ...server,
+    telnyxPublicKeyPem,
+    placedCalls,
+    hungUp,
+    dtmfSent,
+    verificationCodes,
+    provisioned,
+    released,
+    failNextPlaceCall: (count = 1) => {
+      failPlaceRemaining = count;
+    },
+    signTelnyx: (rawBody: string, timestamp: number) => {
+      const sig = crypto.sign(null, Buffer.from(`${String(timestamp)}|${rawBody}`, "utf8"), privateKey).toString("base64");
+      return { "telnyx-signature-ed25519": sig, "telnyx-timestamp": String(timestamp) };
+    },
+    signTwilio: (fullUrl: string, params: URLSearchParams) => {
+      const signed = [...new Set(params.keys())]
+        .sort()
+        .reduce((text, name) => `${text}${name}${params.get(name) ?? ""}`, fullUrl);
+      return crypto.createHmac("sha1", TWILIO_TOKEN).update(signed, "utf8").digest("base64");
+    },
+    envVars: () => ({
+      CLOUD_CALLS_ENABLED: "1",
+      CLOUD_CARRIER_PRIMARY: "telnyx",
+      CLOUD_TELNYX_API: server.url,
+      TELNYX_API_KEY: TELNYX_KEY,
+      TELNYX_CONNECTION_ID: TELNYX_CONNECTION,
+      TELNYX_PUBLIC_KEY: telnyxPublicKeyPem,
+      TELNYX_FROM_NUMBER: TELNYX_FROM,
+      CLOUD_TWILIO_API: server.url,
+      TWILIO_ACCOUNT_SID: TWILIO_SID,
+      TWILIO_AUTH_TOKEN: TWILIO_TOKEN,
+      TWILIO_FROM_NUMBER: TWILIO_FROM,
+    }),
+  };
+}

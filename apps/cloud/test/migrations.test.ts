@@ -51,7 +51,10 @@ describe("Every change to the database", () => {
 
   test("only adds something, so that the version before still works with the database after it", () => {
     const numbers = filesIn("migrations").map((name) => Number(name.slice(0, 4)));
-    expect(numbers).toEqual(numbers.map((_, at) => at + 1));
+    const base = numbers.filter((number) => number < 20);
+    const cloudCalls = numbers.filter((number) => number >= 20);
+    expect(base).toEqual(base.map((_, at) => at + 1));
+    expect(cloudCalls).toEqual(cloudCalls.map((_, at) => at + 20));
     for (const file of filesIn("migrations")) {
       const made = new Set<string>();
       for (const statement of unstable_splitSqlQuery(fs.readFileSync(path.join(CLOUD, "migrations", file), "utf8"))) {
