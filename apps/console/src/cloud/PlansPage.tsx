@@ -56,8 +56,11 @@ function Check() {
 
 function PlanCard({ action }: { readonly action: ReactNode }) {
   return (
-    <div className="flex flex-col gap-5 rounded-xl border border-primary bg-card p-[min(1.25rem,6.25vw)] shadow-sm sm:p-6">
-      <h2 className="text-xl font-semibold">{ITEM_NAMES.Bluebox}</h2>
+    <div data-bbx="plan-card" className="flex flex-col gap-5 rounded-xl border border-primary bg-card p-[min(1.25rem,6.25vw)] shadow-sm sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-semibold">{ITEM_NAMES.Bluebox}</h2>
+        <span data-bbx="pill-tag">Everything included</span>
+      </div>
       <p>
         <span className="text-5xl font-semibold tracking-tight">{dollars(Plans.creditMicros("Bluebox"))}</span> <span className="text-muted-foreground">a month</span>
       </p>
@@ -240,7 +243,7 @@ function Offer({ here, who, part }: { readonly here: Surroundings; readonly who:
           ) : null}
           <ul className="flex flex-col gap-3">
             {TOP_UPS.map((item) => (
-              <li key={item} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 sm:p-4">
+              <li key={item} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted p-3 sm:p-4">
                 <p className="text-lg">
                   <span className="font-semibold">{priceOf(item)}</span> for {aboutCallMinutes(Plans.creditMicros(item))}
                 </p>
@@ -275,19 +278,21 @@ export default function PlansPage({ address }: PageProps) {
         data-story='spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"'
         className="mx-auto w-full max-w-2xl"
       >
-        <h2 className="mb-2 text-2xl font-semibold tracking-tight">Good to know</h2>
-        {[...(isFirstCallFree(here.offer) ? ABOUT_THE_FREE_CALL : []), ...QUESTIONS].map(({ ask, answer }) => (
-          <Question key={ask} ask={ask}>
-            {answer}
+        <h2 className="mb-4 text-2xl font-semibold tracking-tight">Good to know</h2>
+        <div data-bbx="faq-list">
+          {[...(isFirstCallFree(here.offer) ? ABOUT_THE_FREE_CALL : []), ...QUESTIONS].map(({ ask, answer }) => (
+            <Question key={ask} ask={ask}>
+              {answer}
+            </Question>
+          ))}
+          <Question ask="Are there limits?">
+            {DAY_LIMITS} {dollars(1_000_000)} is about {counted(Plans.aboutMinutes(1_000_000), "minute")}. All customers together can use{" "}
+            {here.offer === null ? "only so much each day" : `${dollars(here.offer.dayLimit)} a day`}. When that is reached, new work waits for the next day. It starts at {newDayWords()} your time.
           </Question>
-        ))}
-        <Question ask="Are there limits?">
-          {DAY_LIMITS} {dollars(1_000_000)} is about {counted(Plans.aboutMinutes(1_000_000), "minute")}. All customers together can use{" "}
-          {here.offer === null ? "only so much each day" : `${dollars(here.offer.dayLimit)} a day`}. When that is reached, new work waits for the next day. It starts at {newDayWords()} your time.
-        </Question>
-        <Question ask="Can I run it myself?">
-          The program for your Mac is open source and free. It uses the voice you make here. How that works is on the page <a href="/developers">for developers</a>.
-        </Question>
+          <Question ask="Can I run it myself?">
+            The program for your Mac is open source and free. It uses the voice you make here. How that works is on the page <a href="/developers">for developers</a>.
+          </Question>
+        </div>
       </section>
     </Page>
   );

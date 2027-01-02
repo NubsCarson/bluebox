@@ -111,6 +111,10 @@ export function HomePage() {
     <Page at="/" wide>
       <div className="grid items-center gap-10 md:grid-cols-[1.15fr_1fr] md:gap-14">
         <div className="flex flex-col gap-6">
+          <span data-bbx="pill-tag">
+            <span aria-hidden="true" className="size-2 rounded-full bg-ok" />
+            Bluebox · Your voice, on call
+          </span>
           <h1 className="text-[min(3rem,18vw)] leading-[1.08] font-semibold tracking-tight text-balance sm:text-[min(3.75rem,18vw)]">Your voice, saying anything you type.</h1>
           <Lead>Read a few lines out loud. Then type, and hear it in your own voice.</Lead>
           <div className="flex flex-col gap-3 sm:items-start">
@@ -134,10 +138,10 @@ export function HomePage() {
 
       <section aria-label="How it works" className="flex flex-col gap-6">
         <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-        <ol className="grid gap-6 sm:grid-cols-3 sm:gap-8">
+        <ol className="grid gap-5 sm:grid-cols-3 sm:gap-6">
           {STEPS.map(({ title, words }, index) => (
-            <li key={title} className="flex gap-4 sm:flex-col">
-              <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground">
+            <li key={title} data-bbx="step-card" className="flex gap-4 sm:flex-col">
+              <span aria-hidden="true" data-bbx="step-orb" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground">
                 {index + 1}
               </span>
               <div>
