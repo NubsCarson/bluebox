@@ -1,0 +1,256 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { readKey } from "../access/account.vibe"
+import { hasBrain } from "../brain/brain-service.ts"
+import {
+  getAccountCallSummary,
+  getCloudCall,
+  hangUpCloudCall,
+  isCloudCallsFlagOn,
+  isCloudCallsOpen,
+  listCloudCalls,
+  sendCloudCallDtmf,
+  startOutboundCall,
+  type CloudCallRecord,
+} from "../calls/book.vibe"
+import { callsCarrierReady, type CarrierKind } from "../calls/carrier.vibe"
+import { listAccountNumbers, provisionDedicatedNumber, releaseAccountNumber } from "../calls/number.vibe"
+import { one } from "../db.vibe"
+import { Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { scopeCovers, verifyAccessToken, type OAuthScope } from "../mcp/oauth-store.vibe"
+import { readDesk } from "../money/gate.vibe"
+import { readPersonHere } from "../session.vibe"
+import { keyOf } from "../speech/calls.vibe"
+import { hasModels } from "../speech/model.ts"
+import { hasVoiceService } from "../speech/voice-service.ts"
+import { buildOpenApiSpec } from "./openapi.ts"
+
+const MAX_TASK_LETTERS = 500
+const MAX_CALLER_NAME_LETTERS = 60
+
+export interface ApiPrincipal {
+  readonly accountId: string
+  readonly email: string
+  readonly authKind: "api_key" | "oauth" | "session"
+}
+
+function parseCarrierKind(raw: string | undefined): CarrierKind | undefined {
+  return raw === "telnyx" || raw === "twilio" ? raw : undefined
+}
+
+function formatCall(call: CloudCallRecord) {
+  return {
+    id: call.id,
+    direction: call.direction,
+    carrier: call.carrier,
+    from: call.fromNumber,
+    to: call.toNumber,
+    caller_name: call.callerName,
+    task: call.task,
+    voice: call.voice,
+    status: call.status,
+    carrier_call_id: call.carrierCallId,
+    seconds: call.seconds,
+    max_seconds: call.maxSeconds,
+    reserved_micros: call.reservedMicros,
+    charged_micros: call.chargedMicros,
+    broke: call.broke,
+    ending: call.ending,
+    result: call.result,
+    created_at: call.createdAt,
+    ended_at: call.endedAt,
+    turns: call.turns,
+  }
+}
+
+effect function requireCallsFlag(asked: Asked): void!Refused {
+  if (!isCloudCallsFlagOn(asked.env)) {
+    throw new Refused({ code: "NOT_OPEN", why: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." })
+  }
+}
+
+export effect function resolveApiPrincipal(asked: Asked, neededScope: OAuthScope): ApiPrincipal!Refused {
+  const token = keyOf(asked.request)
+  if (token !== "") {
+    const knownKey = try readKey(asked.env.DB, token, asked.now)
+    if (knownKey !== null) {
+      const accountRow = try one<{ readonly email: string | null }>(
+        asked.env.DB,
+        "SELECT email FROM accounts WHERE id = ? AND closed_at IS NULL",
+        knownKey.accountId,
+      )
+      if (accountRow === null) {
+        throw new Refused({ code: "SIGN_IN" })
+      }
+      return { accountId: knownKey.accountId, email: accountRow.email ?? "", authKind: "api_key" }
+    }
+    const oauth = try verifyAccessToken(asked.env.DB, token, undefined, asked.now)
+    if (oauth !== null) {
+      if (!scopeCovers(oauth.scopes, neededScope)) {
+        throw new Refused({ code: "NOT_ALLOWED", why: `Missing required scope: ${neededScope}` })
+      }
+      return { accountId: oauth.accountId, email: oauth.email, authKind: "oauth" }
+    }
+    throw new Refused({ code: "SIGN_IN", why: "This key or access token does not work. Send Authorization: Bearer <your key>." })
+  }
+  const person = try readPersonHere(asked)
+  return { accountId: person.accountId, email: person.email, authKind: "session" }
+}
+
+effect function getHealth(asked: Asked): Response!Refused {
+  const { env } = asked
+  const desk = try readDesk(env.DB)
+  const origin = new URL(env.CLOUD_PUBLIC_URL).origin
+  const callsOpen = try isCloudCallsOpen(env)
+  return json(
+    200,
+    {
+      ok: !desk.stopped,
+      service: "bluebox-cloud",
+      api_version: "v1",
+      capabilities: {
+        voice: !desk.stopped && desk.speakingOpen && hasVoiceService(env),
+        ears: !desk.stopped && desk.listeningOpen && hasModels(env),
+        brain: !desk.stopped && desk.speakingOpen && hasBrain(env),
+        find: !desk.stopped && desk.speakingOpen && env.PLACES !== undefined,
+        cloud_calls: callsOpen,
+        phone_sms_auth: !desk.stopped && callsCarrierReady(env),
+        remote_mcp: !desk.stopped,
+      },
+      endpoints: {
+        openapi: `${origin}/v1/openapi.json`,
+        mcp: `${origin}/mcp`,
+        mcp_openai: `${origin}/mcp/openai`,
+      },
+    },
+    { "access-control-allow-origin": "*" },
+  )
+}
+
+effect function getOpenApi(asked: Asked): Response!Refused {
+  const origin = new URL(asked.env.CLOUD_PUBLIC_URL).origin
+  return json(200, buildOpenApiSpec(origin), {
+    "access-control-allow-origin": "*",
+    "cache-control": "public, max-age=300",
+  })
+}
+
+effect function getV1Calls(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:read")
+  const calls = try listCloudCalls(asked.env.DB, principal.accountId)
+  const summary = try getAccountCallSummary(asked.env.DB, principal.accountId)
+  const open = try isCloudCallsOpen(asked.env)
+  return json(200, { open, summary, calls: calls.map(formatCall) })
+}
+
+effect function postV1Call(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  const fields = try readFields(asked.request)
+  const to = try textField(fields, "to", 40)
+  const task = try textField(fields, "task", MAX_TASK_LETTERS)
+  const rawCaller = typeof fields.caller_name === "string" ? fields.caller_name : typeof fields.callerName === "string" ? fields.callerName : ""
+  const callerName = rawCaller.trim().slice(0, MAX_CALLER_NAME_LETTERS)
+  const from = typeof fields.from === "string" && fields.from.trim() !== "" ? fields.from.trim().slice(0, 40) : undefined
+  const voice = typeof fields.voice === "string" && fields.voice.trim() !== "" ? fields.voice.trim().slice(0, 128) : undefined
+  const rawMax = typeof fields.max_seconds === "number" ? fields.max_seconds : typeof fields.maxSeconds === "number" ? fields.maxSeconds : undefined
+  const maxSeconds = rawMax !== undefined && Number.isFinite(rawMax) ? rawMax : undefined
+  const carrier = typeof fields.carrier === "string" ? parseCarrierKind(fields.carrier) : undefined
+
+  const started = try startOutboundCall(
+    asked.env,
+    { accountId: principal.accountId, email: principal.email },
+    {
+      to,
+      task,
+      callerName,
+      ...(from === undefined ? {} : { from }),
+      ...(voice === undefined ? {} : { voice }),
+      ...(maxSeconds === undefined ? {} : { maxSeconds }),
+      ...(carrier === undefined ? {} : { carrier }),
+    },
+    asked.now,
+  )
+  return json(201, {
+    id: started.callId,
+    callId: started.callId,
+    status: "ringing",
+    direction: "outbound",
+    carrier: started.carrier,
+    carrierCallId: started.carrierCallId,
+    from: started.fromNumber,
+    fromNumber: started.fromNumber,
+    to: started.toNumber,
+    toNumber: started.toNumber,
+  })
+}
+
+effect function getV1Call(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:read")
+  const call = try getCloudCall(asked.env.DB, principal.accountId, asked.params.id ?? "")
+  if (call === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return json(200, formatCall(call))
+}
+
+effect function postV1CallDtmf(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  const fields = try readFields(asked.request)
+  const digits = try textField(fields, "digits", 32)
+  try sendCloudCallDtmf(asked.env, principal.accountId, asked.params.id ?? "", digits)
+  return json(200, { ok: true, digits })
+}
+
+effect function postV1CallEnd(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  try hangUpCloudCall(asked.env, principal.accountId, asked.params.id ?? "")
+  return json(200, { ok: true })
+}
+
+effect function getV1Numbers(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:read")
+  const numbers = try listAccountNumbers(asked.env.DB, principal.accountId)
+  return json(200, { numbers })
+}
+
+effect function postV1DedicatedNumber(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  const fields = try readFields(asked.request)
+  const carrier = typeof fields.carrier === "string" ? parseCarrierKind(fields.carrier) : undefined
+  const rawArea = typeof fields.area_code === "string" ? fields.area_code : typeof fields.areaCode === "string" ? fields.areaCode : undefined
+  const areaCode = rawArea !== undefined && /^\d{3}$/.test(rawArea) ? rawArea : undefined
+  const number = try provisionDedicatedNumber(
+    asked.env,
+    principal.accountId,
+    { ...(carrier === undefined ? {} : { carrier }), ...(areaCode === undefined ? {} : { areaCode }) },
+    asked.now,
+  )
+  return json(201, { number })
+}
+
+effect function deleteV1Number(asked: Asked): Response!Refused {
+  try requireCallsFlag(asked)
+  const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  try releaseAccountNumber(asked.env, principal.accountId, asked.params.id ?? "", asked.now)
+  return json(200, { ok: true })
+}
+
+export const publicApiRoutes: readonly PlainRoute[] = [
+  { method: "GET", path: "/v1/health", run: getHealth },
+  { method: "GET", path: "/v1/openapi.json", run: getOpenApi },
+  { method: "GET", path: "/.well-known/openapi.json", run: getOpenApi },
+  { method: "GET", path: "/v1/calls", run: getV1Calls },
+  { method: "POST", path: "/v1/calls", run: postV1Call },
+  { method: "GET", path: "/v1/calls/:id", run: getV1Call },
+  { method: "POST", path: "/v1/calls/:id/dtmf", run: postV1CallDtmf },
+  { method: "POST", path: "/v1/calls/:id/end", run: postV1CallEnd },
+  { method: "GET", path: "/v1/numbers", run: getV1Numbers },
+  { method: "POST", path: "/v1/numbers/dedicated", run: postV1DedicatedNumber },
+  { method: "DELETE", path: "/v1/numbers/:id", run: deleteV1Number },
+]

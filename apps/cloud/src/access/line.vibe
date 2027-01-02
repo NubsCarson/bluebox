@@ -13,6 +13,7 @@ import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailWorks, noteMail, sendMail, type MailEnd } from "./mail.vibe"
 import { newSecret } from "./secrets.ts"
 import { mailboxOf, markOf } from "./marks.vibe"
+import { passRobotCheck } from "./robots.vibe"
 import { accessNow, nameInRules, readEmail } from "./sign-in.vibe"
 import { countTry, giveBack, hasRoom, howMany, network } from "./tries.vibe"
 
@@ -26,10 +27,11 @@ const HAS_AN_ACCOUNT = "This address has an account already."
 const WAS_LET_IN = "This address was let in already."
 const TOOK_IT_AWAY = "Somebody with this mailbox took the address away and wants no mail from us. Only they can come back, by opening an account when sign-ups are open."
 
-export effect function getInLine(asked: Asked, rawEmail: string): void!Refused {
+export effect function getInLine(asked: Asked, rawEmail: string, rawRobotCheck?: unknown): void!Refused {
   const { env, now } = asked
   const email = try readEmail(rawEmail)
   try countTry(asked, "line-visitor")
+  try passRobotCheck(asked, rawRobotCheck, false)
   try countTry(asked, "line-network", network(asked), FULL_TODAY)
   try countTry(asked, "line-house", EVERYBODY, FULL_TODAY)
   const mailbox = mailboxOf(email)

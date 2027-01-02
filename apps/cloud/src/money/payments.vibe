@@ -264,6 +264,8 @@ effect function holdForAStolenCard(env: Env, charge: StoppedCharge | null, now: 
   try tellOwner(db, noteId, `Stripe stopped a card as probably stolen, payment ${charge.id}. Nothing was charged. The account is on hold until you lift it.`, now)
   if (account.closedAt !== null) {
     try passAHoldOn(db, account.id, now)
+  } else {
+    try hangUpLinks(env, now, account.id)
   }
   return true
 }

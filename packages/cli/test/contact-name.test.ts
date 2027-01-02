@@ -20,8 +20,9 @@ test(`the helper says who has the number, and only one name of one contact is gi
       says({ ok: true, mayLook: true, withTheNumber, withTheName, name: "Ann Miller" });
       expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: true }, notAsked)).toBe(name);
     }
-    says({ ok: true, mayLook: false });
+    says({ ok: true, mayLook: false, authorized: false });
     expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: false }, notAsked)).toBe("");
+    expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: true }, notAsked)).toBe("");
     fs.writeFileSync(helper, "#!/bin/sh\nexit 3\n");
     expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: false }, notAsked)).toBe("");
     expect(await nameInTheCallWindow(path.join(dir, "no-helper"), { destination: NUMBER, mayLook: false }, notAsked)).toBe("");

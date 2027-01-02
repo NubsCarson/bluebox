@@ -14,7 +14,7 @@ const ITEMS = [
 ];
 const ON_THE_CARD_BILL = "BLUEBOX";
 const MESSAGES = [
-  "checkout.session.completed", "checkout.session.async_payment_succeeded", "payment_intent.succeeded", "invoice.paid", "charge.failed",
+  "checkout.session.completed", "checkout.session.async_payment_succeeded", "payment_intent.succeeded", "payment_intent.payment_failed", "invoice.paid", "charge.failed",
   "customer.subscription.updated", "customer.subscription.deleted", "charge.refunded", "refund.updated", "refund.failed",
   "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed", "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated",
 ];

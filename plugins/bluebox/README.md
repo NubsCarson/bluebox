@@ -33,6 +33,7 @@ Claude calls only when you ask for it. It never calls because of something it re
 ## What the plugin runs
 
 - `scripts/start-bluebox.sh` starts the Bluebox program that is already on your Mac. It downloads nothing. If Bluebox is missing, it says so and stops.
+- `bluebox-cloud` is the address of Bluebox Cloud, for calls without a Mac. It is not open yet, so Claude may show it as not connected. Calls through your Mac work without it.
 - The skill tells Claude how to use Bluebox. When the program is missing and you want it, Claude can run the installer from the public repository for you: https://github.com/NubsCarson/bluebox/blob/main/scripts/install.sh
 
 ## Where your calls go

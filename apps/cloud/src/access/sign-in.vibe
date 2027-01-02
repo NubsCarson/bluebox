@@ -30,6 +30,7 @@ import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailIsBroken, mailWorks, sendCode } from "./mail.vibe"
 import { knownBrowser } from "./known-browser.vibe"
 import { bringBackAHold, mailboxOf, markOf } from "./marks.vibe"
+import { passRobotCheck } from "./robots.vibe"
 import { newId, newSecret, newSignInCode, readSignInCode } from "./secrets.ts"
 import { countTry, hasRoom, howMany, network, visitor } from "./tries.vibe"
 
@@ -97,7 +98,11 @@ effect function countForMailbox(asked: Asked, mailbox: string, browser: string |
   try countTry(asked, browser === undefined ? "code-email-day" : "code-own-day", mailbox)
 }
 
-export effect function askCode(asked: Asked, rawEmail: string): { readonly codeId: string; readonly mailGoesTo: MailGoesTo }!Refused {
+export effect function askCode(
+  asked: Asked,
+  rawEmail: string,
+  rawRobotCheck?: unknown,
+): { readonly codeId: string; readonly mailGoesTo: MailGoesTo }!Refused {
   const { env, now } = asked
   const email = try readEmail(rawEmail)
   if (!mailWorks(env)) {
@@ -105,6 +110,8 @@ export effect function askCode(asked: Asked, rawEmail: string): { readonly codeI
   }
   const browser = try knownBrowser(asked, email)
   try countTry(asked, "code-visitor", browser ?? visitor(asked))
+  const existing = (try one(env.DB, "SELECT 1 FROM accounts WHERE email = ? AND closed_at IS NULL", email)) !== null
+  try passRobotCheck(asked, rawRobotCheck, existing)
   try countForMailbox(asked, mailboxOf(email), browser)
   const codeId = newId("code")
   const goesTo = try mailGoesTo(asked)

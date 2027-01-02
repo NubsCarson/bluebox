@@ -426,6 +426,7 @@ Every CLI command supports `--json` and `--help`:
 bluebox init [--data-dir <dir>] [--json]
 bluebox key <add|status|remove> [--data-dir ~/.bluebox] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--data-dir ~/.bluebox] [--issuer <url>] [--console-dir <dir>] [--smoke] [--json]
+bluebox open [--port 4290] [--data-dir ~/.bluebox] [--no-open] [--json]
 bluebox console [--port 4290] [--data-dir ~/.bluebox] [--json]
 bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
 bluebox talk [--once] [--say <text>] [--listen] [--wait-timeout <sec>] [--silence-ms <ms>] [--no-chime] [--cmd "claude -p"|"codex exec"] [--voice <id>] [--dry-run] [--json]

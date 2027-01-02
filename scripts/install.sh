@@ -4,7 +4,7 @@ set -eu
 NODE_VERSION=26.13.0
 PNPM_VERSION=10.24.0
 UV_VERSION=0.12.3
-SOURCE=${BLUEBOX_SOURCE:-https://codeload.github.com/NubsCarson/bluebox/tar.gz/refs/heads/main}
+SOURCE=${BLUEBOX_SOURCE:-https://codeload.github.com/NubsCarson/bluebox/tar.gz/refs/tags/stable}
 HOME_DIR=${BLUEBOX_HOME:-$HOME/.local/share/bluebox}
 BIN_DIR=$HOME/.local/bin
 bridge=${BLUEBOX_BRIDGE:-${BLUEBOX_VOICES:-yes}}
@@ -185,7 +185,7 @@ END
   else
     say "An AI agent stops here and tells its person: Bluebox belongs on a Mac with an iPhone, and the same line installs it there. Here nobody can be called, and nothing has to be set up."
   fi
-  say "A person without an agent starts with: $BIN_DIR/bluebox serve, and then in a second window: $BIN_DIR/bluebox console"
+  say "A person without an agent starts with: $BIN_DIR/bluebox open"
 }
 
 main "$@"

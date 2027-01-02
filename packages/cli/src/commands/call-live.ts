@@ -83,7 +83,6 @@ import {
 import { announceNote, createLineNote } from "../call-note.ts";
 import { listenForTheFirstRing } from "../first-ring.ts";
 import { nameInTheCallWindow } from "../contact-name.ts";
-import { mayLookIntoContacts } from "../in-contacts.ts";
 import { lookIntoTheWifi } from "../iphone-look.ts";
 import { holdTheMacLine, promptAfter, talkWhileTheyListen, type MacHold, type MacTalk } from "../hold/attach.ts";
 import { MARK_AS_FREE, NOT_FREE_AFTER_ALL, sayWhatWasNotSaidYet, whyItEnded } from "../free-call.ts";
@@ -1751,7 +1750,7 @@ export async function runLiveCallCommand(
   if (busy !== undefined) {
     return { ok: false, exitCode: 1, message: busy, data: { reason: "audio_lease_busy" } };
   }
-  const whoHasTheNumber = nameInTheCallWindow(resolvePhoneUiBin(options.dataDir), { destination: resolved.destination, mayLook: resolved.matchedContact !== undefined || mayLookIntoContacts(options.dataDir) });
+  const whoHasTheNumber = nameInTheCallWindow(resolvePhoneUiBin(options.dataDir), { destination: resolved.destination, mayLook: resolved.matchedContact !== undefined });
   let hosted: HostedCall | undefined;
   if (!isLocal) {
     try {

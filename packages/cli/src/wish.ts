@@ -107,7 +107,7 @@ function namesInWords(names: readonly string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
-function whyNotThisNumber(typed: string): No | undefined {
+export function whyNotThisNumber(typed: string): No | undefined {
   const kind = kindOfNumber(typed);
   if (kind === "EmergencyNumber") return noTo("EmergencyTask");
   if (kind === "ExtraCostNumber") return no("This number costs extra, so Bluebox does not call it.", "Look for another number of the same place.");

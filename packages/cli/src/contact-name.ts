@@ -20,12 +20,13 @@ async function askTheHelper(helper: string, number: string): Promise<Readonly<Re
   if (!fs.existsSync(helper)) return undefined;
   const answer = await promisify(execFile)(helper, ["contact", "--number", number], { encoding: "utf8", timeout: MOST_LOOK_MS }).catch(() => undefined);
   const seen = tryParseJsonRecord(answer?.stdout ?? "");
-  return seen?.mayLook === true ? seen : undefined;
+  return seen?.ok === true && typeof seen.mayLook === "boolean" ? seen : undefined;
 }
 
 export async function nameInTheCallWindow(helper: string, { destination, mayLook }: Whom, search: ContactsSearchExecutor = (query, limit) => searchContacts(query, { limit })): Promise<string> {
   const seen = await askTheHelper(helper, destination);
   if (seen !== undefined) {
+    if (seen.mayLook !== true) return "";
     return Call.theNameIsEnough(counted(seen.withTheNumber), counted(seen.withTheName)) && typeof seen.name === "string" ? seen.name : "";
   }
   if (!mayLook) return "";

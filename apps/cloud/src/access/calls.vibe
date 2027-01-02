@@ -74,7 +74,7 @@ export const accessOpenCalls: OpenHandlers<
   "POST /api/cloud/codes": effect (asked) => {
     try fromOurPages(asked)
     const fields = try readFields(asked.request)
-    return { gives: try askCode(asked, try textField(fields, "email", LONGEST_TEXT)) }
+    return { gives: try askCode(asked, try textField(fields, "email", LONGEST_TEXT), fields.robotCheck) }
   },
   "POST /api/cloud/sessions": effect (asked) => {
     try fromOurPages(asked)
@@ -96,7 +96,8 @@ export const accessOpenCalls: OpenHandlers<
   },
   "POST /api/cloud/line": effect (asked) => {
     try fromOurPages(asked)
-    try getInLine(asked, try textField(try readFields(asked.request), "email", LONGEST_TEXT))
+    const fields = try readFields(asked.request)
+    try getInLine(asked, try textField(fields, "email", LONGEST_TEXT), fields.robotCheck)
     return { gives: null }
   },
   "POST /api/cloud/line/link": effect (asked) => {

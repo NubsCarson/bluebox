@@ -744,16 +744,17 @@ effect function handlePlaceFind(ctx: McpCallContext, input: Record<string, unkno
 function readWish(input: Record<string, unknown>): WishAsk | undefined {
   const { who, what, wishId, answer, pick } = input
   const again = input.again === true ? { again: true } : {}
+  const cloud = input.cloud === true ? { cloud: true } : {}
   if (typeof wishId === "string") {
     if (Array.isArray(pick)) {
-      return { wishId, pick: pick as readonly number[], ...again }
+      return { wishId, pick: pick as readonly number[], ...again, ...cloud } as WishAsk
     }
-    return typeof answer === "string" ? { wishId, answer, ...again } : undefined
+    return typeof answer === "string" ? ({ wishId, answer, ...again, ...cloud } as WishAsk) : undefined
   }
   if (typeof who !== "string" && typeof what !== "string") {
     return undefined
   }
-  return { who: typeof who === "string" ? who : "", what: typeof what === "string" ? what : "", ...again }
+  return { who: typeof who === "string" ? who : "", what: typeof what === "string" ? what : "", ...again, ...cloud } as WishAsk
 }
 
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Go is the only yes: a call that the person or an AI app they connected started goes out, and nothing else is asked"
