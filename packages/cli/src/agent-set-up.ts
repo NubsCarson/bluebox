@@ -1,14 +1,14 @@
 // spec/core/agents.md, "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped"
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AgentRules, FREE_CALL_IN_WORDS, INSTALL_LINE, MORE_MINUTES_PAGE, NOT_A_MAC, isRecord, tryParseJsonRecord, whatIsLeftInWords, type SetUpAsk, type SetUpView } from "@bluebox/core";
+import { AgentRules, FREE_CALL_IN_WORDS, INSTALL_LINE, MORE_MINUTES_PAGE, NOT_A_MAC, isRecord, whatIsLeftInWords, type SetUpAsk, type SetUpView } from "@bluebox/core";
 import { IPHONE_WORDS, isHelperTooOld, virtualMicrophoneIn } from "@bluebox/phone";
 import { inspectVoiceEnvironment } from "@bluebox/voice";
 import { Effect } from "effect";
-import { openMacSystemSettingsPane, readCommand, runBlueboxHelper } from "./commands/setup.ts";
+import { askToHear, mayHear, openMacSystemSettingsPane, readCommand, runBlueboxHelper } from "./commands/setup.ts";
 import { NOBODY_CALLED_FROM_HERE, whyNobodyPays, type HomeAccount, type HomeAnswer } from "./home-calls.ts";
 
 type Step = AgentRules.SetUpStep;
@@ -79,11 +79,6 @@ export async function getTheSoundPart(folder: string, { address, sha256 }: { rea
   }
 }
 
-async function mayHear(program: string): Promise<string> {
-  const said = tryParseJsonRecord((await readCommand(program, ["--may-hear"])) ?? "");
-  return typeof said?.mayHear === "string" ? said.mayHear : "unknown";
-}
-
 async function askTwice<Answer>(ask: () => Promise<Answer>, isNone: (answer: Answer) => boolean): Promise<Answer> {
   const first = await ask();
   return isNone(first) ? ask() : first;
@@ -147,10 +142,7 @@ export function createAgentSetUp(doors: SetUpDoors) {
       hasInstaller = installer !== undefined;
       doOpen(installer ?? SOUND_PAGE);
     }
-    if (step === "AllowHearing") {
-      if (hearing === "no") openMacSystemSettingsPane("audio", dataDir);
-      else execFile(inspectVoiceEnvironment(dataDir).audioTapBin, ["--ask-to-hear"], () => undefined);
-    }
+    if (step === "AllowHearing") askToHear(inspectVoiceEnvironment(dataDir).audioTapBin, hearing, dataDir);
     if (step === "AllowPressing") openMacSystemSettingsPane("accessibility", dataDir);
   };
 

@@ -386,6 +386,8 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   refused_task: "Nobody was called, because Bluebox does not do this one. Write it another way.",
   no_name: "Nobody was called. Write your name first, so Bluebox can say who the call is for.",
   no_answer: "Bluebox did not answer, so we do not know if the call went out. Look at your iPhone before you try again.",
+  may_not_hear: "Nobody was called, because your Mac does not let Bluebox hear the call yet. Open More, then Help. It shows what is missing.",
+  no_sound_part: "Nobody was called, because your Mac has no sound part yet. Open More, then Help. It shows what is missing.",
 };
 
 export function isAboutTheIPhone(problem: string): boolean {

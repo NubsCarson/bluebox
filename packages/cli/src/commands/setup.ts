@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { INSTALL_LINE, NOT_A_MAC } from "@bluebox/core";
+import { INSTALL_LINE, NOT_A_MAC, tryParseJsonRecord } from "@bluebox/core";
 import type { VoiceClient } from "@bluebox/voice";
 import { skillFolders } from "../ai-apps.ts";
 import { LOCAL_FLAG, defineCommand } from "../runner.ts";
@@ -32,6 +32,7 @@ export interface SetupStatusReport {
   readonly helperAppExists: boolean;
   readonly accessibilityTrusted: boolean;
   readonly blackHoleReady: boolean;
+  readonly mayHear: string;
   readonly carrierSipReady: boolean;
   readonly carrierStreamsReady: boolean;
   readonly items: readonly SetupCheckItem[];
@@ -155,6 +156,17 @@ export function openMacSystemSettingsPane(
   return { ok: true, detail: "System Settings has opened at the right place." };
 }
 
+export async function mayHear(audioTapBin: string): Promise<string> {
+  const said = tryParseJsonRecord((await readCommand(audioTapBin, ["--may-hear"])) ?? "");
+  return typeof said?.mayHear === "string" ? said.mayHear : "unknown";
+}
+
+export function askToHear(audioTapBin: string, hearing: string, dataDir: string): { readonly ok: boolean; readonly detail: string } {
+  if (hearing === "no") return openMacSystemSettingsPane("audio", dataDir);
+  execFile(audioTapBin, ["--ask-to-hear"], () => undefined);
+  return { ok: true, detail: "Your Mac asks whether Bluebox may record the sound of other apps. Press Allow." };
+}
+
 async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Promise<SetupStatusReport> {
   const [{ inspectVoiceEnvironment }, { HELPER_TOO_OLD_MESSAGE, VIRTUAL_MICROPHONES, isHelperTooOld }, { Effect }] = await Promise.all([
     import("@bluebox/voice"),
@@ -167,13 +179,14 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
   const helperBin = resolvePhoneUiBin(dataDir);
   const helperAppExists = fs.existsSync(helperAppPath) || fs.existsSync(helperBin);
 
-  const [helperParsed, routeListOut, brain, voiceHealth] = await Promise.all([
+  const [helperParsed, routeListOut, hears, brain, voiceHealth] = await Promise.all([
     process.platform === "darwin" && helperAppExists
       ? runBlueboxHelper(dataDir, ["doctor"])
       : Promise.resolve(undefined),
     process.platform === "darwin" && fs.existsSync(env.audioRouteBin)
       ? readCommand(env.audioRouteBin, ["--list"])
       : Promise.resolve(undefined),
+    process.platform === "darwin" && fs.existsSync(env.audioTapBin) ? mayHear(env.audioTapBin) : Promise.resolve("unknown"),
     isHosted ? undefined : discoverLiveBrain({ timeoutMs: 400 }),
     Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
   ]);
@@ -309,6 +322,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     helperAppExists,
     accessibilityTrusted,
     blackHoleReady,
+    mayHear: hears,
     carrierSipReady,
     carrierStreamsReady,
     items,

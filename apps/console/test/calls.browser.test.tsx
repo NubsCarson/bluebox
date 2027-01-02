@@ -1134,6 +1134,20 @@ describe("The set-up", () => {
     await expect.element(title("Your Mac is ready"), { timeout: 10_000 }).toBeVisible();
   });
 
+  test("who has the sound program is asked once whether Bluebox may hear the call, and nobody is called before that", async () => {
+    home.ready().mayHear = "notAsked";
+    open("/call/help");
+    await expect.element(words("Bluebox can't hear and speak in a call yet.")).toBeVisible();
+    await expect.element(link("Fix it")).toHaveAttribute("href", "/set-up");
+    open("/set-up");
+    await expect.element(words("To know what they say, Bluebox has to hear the call.")).toBeVisible();
+    expect(words("one more program. It is called BlackHole").elements()).toHaveLength(0);
+    await looksRight();
+    await press(button("Let Bluebox hear the call"));
+    await expect.element(title("Your Mac is ready")).toBeVisible();
+    expect(home.calls).toEqual([]);
+  });
+
   test("in the Mac app, which has done the settings already, only the account and one press are left", async () => {
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 BlueboxMac");
     home.mayHangUp = true;

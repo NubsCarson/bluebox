@@ -12,7 +12,7 @@ import { playLive, playSound, speaker, stopSound } from "../voice/speaker.ts";
 import { createStore, useStore } from "../voice/store.ts";
 import { callCloud } from "./client.ts";
 import { lookUpCost } from "./cost.ts";
-import { Lead, LinkButton, Loaded, NewTabLink, Page, PressButton, Problem, SignedIn, StepTitle } from "./parts.tsx";
+import { Lead, LinkButton, Loaded, Moment, NewTabLink, Page, PressButton, Problem, Side, SignedIn, StepTitle } from "./parts.tsx";
 import { account, showWallet, useWork, wallet } from "./state.ts";
 import { PatientWords, PlayButton } from "./PlayButton.tsx";
 import { WalletNotices } from "./WalletNotices.tsx";
@@ -256,17 +256,17 @@ function Closed({ money, hasOwn }: { readonly money: WalletView; readonly hasOwn
   const usedUp = plan.open;
   if (usedUp && money.left > 0) {
     return (
-      <Panel>
+      <Moment>
         <StepTitle>Speaking is closed for a moment</StepTitle>
         <p>{hasOwn ? "Your voice and your minutes are safe." : "Your minutes are safe."} Look again a little later.</p>
         <div>
           <PressButton onPress={voices.reload}>Try again</PressButton>
         </div>
-      </Panel>
+      </Moment>
     );
   }
   return usedUp ? (
-    <Panel>
+    <Moment>
       <StepTitle>You&apos;ve used all your minutes</StepTitle>
       <p>{plan.ending ? `Your plan ends on ${dayWords(plan.paidUntil)}.` : `New minutes come when your plan renews on ${dayWords(plan.paidUntil)}.`} You can also add some now.</p>
       <div>
@@ -274,9 +274,9 @@ function Closed({ money, hasOwn }: { readonly money: WalletView; readonly hasOwn
           Get more now
         </LinkButton>
       </div>
-    </Panel>
+    </Moment>
   ) : (
-    <Panel>
+    <Moment>
       <StepTitle>Get the plan to start typing</StepTitle>
       <p>{hasOwn ? "Your voice is ready. With a plan it says anything you type." : "With a plan, a ready voice says anything you type. You can also make a copy of your own."}</p>
       {Plans.aboutMinutes(Math.max(0, money.left)) === 0 ? null : <p>You still have {aboutMinutes(money.left)}. They wait for you and work again when you have the plan.</p>}
@@ -285,7 +285,7 @@ function Closed({ money, hasOwn }: { readonly money: WalletView; readonly hasOwn
           See the price
         </LinkButton>
       </div>
-    </Panel>
+    </Moment>
   );
 }
 
@@ -294,7 +294,7 @@ function Create({ view, money, offer }: { readonly view: VoicesView; readonly mo
   const hasOwn = first === "OwnVoiceSpeaks";
   if (first === "MakesOneFirst") {
     return (
-      <Panel>
+      <Moment>
         <StepTitle>There is no voice here yet</StepTitle>
         <p>Make your own: read a few lines out loud. It takes about 40 seconds. Then come back and type.</p>
         <div>
@@ -302,7 +302,7 @@ function Create({ view, money, offer }: { readonly view: VoicesView; readonly mo
             Make my voice
           </LinkButton>
         </div>
-      </Panel>
+      </Moment>
     );
   }
   return (
@@ -310,16 +310,18 @@ function Create({ view, money, offer }: { readonly view: VoicesView; readonly mo
       <WalletNotices money={money} offer={offer} />
       {view.maySpeak ? (
         <>
-          <StepTitle>What should you say?</StepTitle>
-          <Lead>
-            {hasOwn ? (
-              "Type it, and hear it in your own voice."
-            ) : (
-              <>
-                Type it, pick a voice and listen. It can also be <a href="/voice">your own voice</a>.
-              </>
-            )}
-          </Lead>
+          <Side>
+            <StepTitle>What should you say?</StepTitle>
+            <Lead>
+              {hasOwn ? (
+                "Type it, and hear it in your own voice."
+              ) : (
+                <>
+                  Type it, pick a voice and listen. It can also be <a href="/voice">your own voice</a>.
+                </>
+              )}
+            </Lead>
+          </Side>
           <Writer view={view} money={money} />
         </>
       ) : (

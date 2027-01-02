@@ -39,7 +39,7 @@ describe("Console browser", () => {
     return { container, root };
   }
 
-  test("the page for developers opens nine AI apps with safe links, and no page throws", async () => {
+  test("the page for developers opens five AI apps with safe links, and no page throws", async () => {
     const pageErrors: unknown[] = [];
     const onError = (event: ErrorEvent) => pageErrors.push(event.error ?? event.message);
     window.addEventListener("error", onError);
@@ -49,7 +49,7 @@ describe("Console browser", () => {
     const { container, root } = mountRoot();
     root.render(<App initialPath="/developers" />);
     await vi.waitFor(() => {
-      expect(container.querySelectorAll('a[aria-label*="with bluebox skill"]')).toHaveLength(9);
+      expect(container.querySelectorAll('a[aria-label*="with bluebox skill"]')).toHaveLength(5);
     });
     for (const link of container.querySelectorAll<HTMLAnchorElement>('a[aria-label*="with bluebox skill"]')) {
       const href = link.getAttribute("href") ?? "";

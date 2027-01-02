@@ -6,7 +6,7 @@ import { Panel } from "../components/shared.tsx";
 import { surroundings } from "../place.ts";
 import { useResource } from "../resource.ts";
 import { CodeExamples } from "./KeyHelp.tsx";
-import { Command, Lead, LinkButton, Page, PageTitle } from "./parts.tsx";
+import { Command, Lead, LinkButton, Page, PageTitle, Side } from "./parts.tsx";
 import { SPEECH_API_SHOWN } from "./words.ts";
 
 const SOURCE = "https://github.com/NubsCarson/bluebox";
@@ -23,8 +23,10 @@ export default function DevelopersPage() {
   const own = here.settled && here.place === "OwnComputer";
   return (
     <Page at="/developers">
-      <PageTitle>For developers</PageTitle>
-      <Lead>Connect your AI app, and let it call from your own phone line with your own voice.</Lead>
+      <Side>
+        <PageTitle>For developers</PageTitle>
+        <Lead>Connect your AI app, and let it call from your own phone line with your own voice.</Lead>
+      </Side>
       <nav aria-label="On this page" className="grid gap-3 sm:grid-cols-3">
         {own ? <LinkButton href="/console">Control Panel</LinkButton> : <LinkButton href="/keys">Get a key</LinkButton>}
         <LinkButton href="#agents">Connect an AI app</LinkButton>

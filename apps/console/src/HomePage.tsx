@@ -49,19 +49,21 @@ function OwnHome() {
 
 function Examples() {
   return (
-    <Panel ariaLabel="Hear an example" className="gap-5 shadow-md">
-      <h2 className="text-xl font-semibold tracking-tight">Can you hear the difference?</h2>
-      {EXAMPLES.map(({ name, title, words, file }) => (
-        <div key={name} className="flex flex-col gap-3 rounded-lg bg-muted p-4">
-          <div>
-            <p className="font-semibold">{title}</p>
-            <p className="text-muted-foreground">{words}</p>
+    <section aria-label="Hear an example" className="flex flex-col gap-5">
+      <h2>Can you hear the difference?</h2>
+      <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
+        {EXAMPLES.map(({ name, title, words, file }) => (
+          <div key={name} className="flex flex-col items-start gap-3">
+            <div>
+              <p className="font-bold">{title}</p>
+              <p>{words}</p>
+            </div>
+            <PlayButton what={name} play={name === "original" ? "Play the first voice" : "Play the typed voice"} onPress={() => void playSound(name, file)} />
           </div>
-          <PlayButton what={name} play={name === "original" ? "Play the first voice" : "Play the typed voice"} onPress={() => void playSound(name, file)} />
-        </div>
-      ))}
-      <p className="text-muted-foreground">Same voice. The second one was only typed.</p>
-    </Panel>
+        ))}
+      </div>
+      <p>Same voice. The second one was only typed.</p>
+    </section>
   );
 }
 
@@ -109,13 +111,9 @@ export function HomePage() {
   const closed = here.place === "PublicSite";
   return (
     <Page at="/" wide>
-      <div className="grid items-center gap-10 md:grid-cols-[1.15fr_1fr] md:gap-14">
-        <div className="flex flex-col gap-6">
-          <span data-bbx="pill-tag">
-            <span aria-hidden="true" className="size-2 rounded-full bg-ok" />
-            Bluebox · Your voice, on call
-          </span>
-          <h1 className="text-[min(3rem,18vw)] leading-[1.08] font-semibold tracking-tight text-balance sm:text-[min(3.75rem,18vw)]">Your voice, saying anything you type.</h1>
+      <div data-bbx="front">
+        <h1>Your voice, saying anything you type.</h1>
+        <div className="flex flex-col gap-5">
           <Lead>Read a few lines out loud. Then type, and hear it in your own voice.</Lead>
           <div className="flex flex-col gap-3 sm:items-start">
             {linksToHosted(here.place, hostedAddress() !== undefined) ? (
@@ -137,11 +135,11 @@ export function HomePage() {
       </div>
 
       <section aria-label="How it works" className="flex flex-col gap-6">
-        <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
+        <h2>How it works</h2>
         <ol className="grid gap-5 sm:grid-cols-3 sm:gap-6">
           {STEPS.map(({ title, words }, index) => (
-            <li key={title} data-bbx="step-card" className="flex gap-4 sm:flex-col">
-              <span aria-hidden="true" data-bbx="step-orb" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground">
+            <li key={title} className="flex gap-4 sm:flex-col sm:gap-2">
+              <span aria-hidden="true" data-bbx="count">
                 {index + 1}
               </span>
               <div>
@@ -156,16 +154,16 @@ export function HomePage() {
       <CallsSection />
       <InYourAgent here={here} />
 
-      <section aria-label="Your voice stays yours" className="grid gap-8 border-t border-border pt-10 sm:grid-cols-2 sm:gap-14 sm:pt-14">
+      <section aria-label="Your voice stays yours" className="grid gap-8 border-t-3 border-foreground pt-8 sm:grid-cols-2 sm:gap-14">
         <div className="flex flex-col gap-3">
-          <h2 className="text-2xl font-semibold tracking-tight">Your voice stays yours</h2>
+          <h2>Your voice stays yours</h2>
           <p className="text-muted-foreground">
             Only you can use it. Delete it whenever you like, and it is gone for good. A video of you is not enough to copy you: we ask for a new sentence, read out
             loud, every time.
           </p>
         </div>
         <div className="flex flex-col items-start gap-3">
-          <h2 className="text-2xl font-semibold tracking-tight">{priceOf("Bluebox")}</h2>
+          <h2>{priceOf("Bluebox")}</h2>
           <p className="text-muted-foreground">
             That is {aboutMinutes(Plans.creditMicros("Bluebox"))} of speech. Minutes you don&apos;t use move to the next month. Cancel any time.
           </p>

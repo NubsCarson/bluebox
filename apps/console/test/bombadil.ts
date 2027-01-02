@@ -30,8 +30,8 @@ export const homeBrandAlwaysLinksToRoot = always(() => homeHref.current === "/")
 
 export const noPageStaysAtLoading = always(() => loadingMillis.current < 20_000);
 
-export const allNineAgentLaunchersStayVisible = always(
-  () => pathname.current !== "/developers" || loadingMillis.current > 0 || launcherCount.current === 9,
+export const allFiveAgentLaunchersStayVisible = always(
+  () => pathname.current !== "/developers" || loadingMillis.current > 0 || launcherCount.current === 5,
 );
 
 export const zeroPersonalDataLeaks = always(

@@ -79,7 +79,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Keep keys sealed and
     );
   }
 
-  test("the page for developers has nine agent launchers, how calls stay safe, and commands to copy", async () => {
+  test("the page for developers has five agent launchers, how calls stay safe, and commands to copy", async () => {
     stubDisconnectedEndpoint();
     const { container, root } = mountRoot();
     await act(async () => {
@@ -94,9 +94,9 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Keep keys sealed and
     expect(container.querySelector('a[aria-label="bluebox Home"]')?.getAttribute("href")).toBe("/");
     expect(container.textContent).toContain(`Bluebox ${BLUEBOX_VERSION}, MIT license. Its rules are written down and proved.`);
     const launchers = Array.from(container.querySelectorAll('a[aria-label*="with bluebox skill"]'));
-    expect(launchers).toHaveLength(9);
+    expect(launchers).toHaveLength(5);
     const hrefs = launchers.map((el) => el.getAttribute("href") ?? "");
-    for (const start of ["antigravity://", "codex://", "claude://", "grokbot://", "https://chatgpt.com/", "cursor://", "openclaw://", "hermes://"]) {
+    for (const start of ["antigravity://", "codex://", "claude://", "https://chatgpt.com"]) {
       expect(hrefs.some((href) => href.startsWith(start)), start).toBe(true);
     }
     expect(container.textContent).toContain("no number has to be allowed first");

@@ -3,7 +3,7 @@ import { CALLS_NEED, CLOUD_ADDRESS, Call, Plans, WHERE_IT_STARTS, type AccountVi
 import { useState, type ReactNode } from "react";
 import { firstVoice, linksToHosted } from "../../gen/console.ts";
 import { wayToStart } from "../../gen/console__calls.ts";
-import { HostedLink, Lead, LinkButton, Page, PageTitle, PressButton, Problem, ShownOnce, SignInAgain } from "../cloud/parts.tsx";
+import { HostedLink, Lead, LinkButton, Page, PageTitle, PressButton, Problem, ShownOnce, Side, SignInAgain } from "../cloud/parts.tsx";
 import { account, showAccount, useWork, wallet } from "../cloud/state.ts";
 import { dollars, firstCallWords, priceOf } from "../cloud/words.ts";
 import { CONSOLE_LINE, INSTALL_LINE, START_LINE } from "../commands.ts";
@@ -144,8 +144,10 @@ function StillMissing({ progress: { hasVoice, hasPlan, hasFreeCall } }: { readon
 function YourKey({ here }: { readonly here: Surroundings }) {
   return (
     <>
-      <PageTitle>Your key for your Mac</PageTitle>
-      <Lead>The key connects Bluebox on your Mac with your account. You copy it once.</Lead>
+      <Side>
+        <PageTitle>Your key for your Mac</PageTitle>
+        <Lead>The key connects Bluebox on your Mac with your account. You copy it once.</Lead>
+      </Side>
       {here.place === "HostedService" ? (
         <Hosted>
           {(progress) =>

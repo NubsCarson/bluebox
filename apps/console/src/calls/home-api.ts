@@ -114,6 +114,7 @@ export interface Account {
 export interface PhoneSetUp {
   readonly mayHangUp: boolean;
   readonly hasSoundTool: boolean;
+  readonly mayHear: boolean;
   readonly isWhole: boolean;
   readonly helper: string;
 }
@@ -283,6 +284,7 @@ function readPhone(value: unknown): PhoneSetUp | null {
   return {
     mayHangUp: report.accessibilityTrusted,
     hasSoundTool: report.blackHoleReady,
+    mayHear: report.mayHear !== "no" && report.mayHear !== "notAsked",
     isWhole: rowsOf(report.items).every(({ id, status }) => id !== "sound-bridge" || status === "ready"),
     helper: /([^/]+)\.app$/.exec(wordsOf(report.helperAppPath))?.[1] ?? "BlueboxHelper",
   };
@@ -385,7 +387,7 @@ export function lookAtPhone(signal?: AbortSignal): Promise<Answer<PhoneSetUp>> {
   return ask("/api/console/setup", readPhone, { signal, timeoutMs: WORK_TIMEOUT_MS });
 }
 
-export function openMacSetting(pane: "accessibility" | "reveal-helper"): Promise<Answer<PhoneSetUp>> {
+export function openMacSetting(pane: "accessibility" | "hearing" | "reveal-helper"): Promise<Answer<PhoneSetUp>> {
   return ask("/api/console/setup/open", readPhone, { method: "POST", body: { pane }, timeoutMs: WORK_TIMEOUT_MS });
 }
 
