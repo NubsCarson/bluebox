@@ -553,7 +553,11 @@ describe("Speaking with a copied voice", () => {
     expect([heard.status, heard.headers.get("content-type")]).toEqual([200, "audio/wav"]);
     expect(readWav(Buffer.from(await heard.arrayBuffer()))?.samples.byteLength).toBe(SOUND_BYTES);
     expect(speech.asked.at(-1)?.input).toMatchObject({ transcript: VOICE_PREVIEW });
-    for (let turn = 0; turn < 9; turn += 1) expect((await preview(who, voice)).status).toBe(200);
+    for (let turn = 0; turn < 9; turn += 1) {
+      const reply = await preview(who, voice);
+      expect(reply.status).toBe(200);
+      await reply.arrayBuffer();
+    }
     expect(await errorOf(await preview(who, voice))).toBe("TOO_OFTEN");
     expect(await errorOf(await type(who, voice))).toBe("NO_PLAN");
     await giveMoney(cloud, id);
@@ -598,9 +602,13 @@ describe("Speaking with a copied voice", () => {
       (id: string) => preview(thief.who, id),
       (id: string) => type(thief.who, id),
     ]) {
-      const [theirs, unknown] = [await attempt(voice), await attempt("voi_000000000000000000000000")];
-      expect([theirs.status, await theirs.text()]).toEqual([unknown.status, await unknown.text()]);
-      expect(theirs.status).toBe(404);
+      const read = async (id: string) => {
+        const reply = await attempt(id);
+        return [reply.status, await reply.text()] as const;
+      };
+      const [theirs, unknown] = [await read(voice), await read("voi_000000000000000000000000")];
+      expect(theirs).toEqual(unknown);
+      expect(theirs[0]).toBe(404);
     }
     const removals = [voice, "voi_000000000000000000000000"].map((id) => thief.who.ask("DELETE /api/cloud/voices/:id", undefined, { id }));
     const [theirs, unknown] = await Promise.all(removals);
@@ -638,6 +646,7 @@ describe("The end of a voice", () => {
     const [broken, whole] = [await enter("broken"), await enter("whole")];
     const { env } = cloud;
     const early = now() - CLOUD_LIMITS.staleHoldSeconds - 60;
+    await env.DB.prepare("UPDATE desk SET day = MIN(day, ?) WHERE id = 1").bind(Math.floor(early / DAY)).run();
     for (const person of [broken, whole]) {
       await giveMoney(cloud, person.id);
       await run(hold(env.DB, { accountId: person.id, projectId: null, service: "Speaking", meter: "SpokenLetters", mostUnits: 100 }, early));
