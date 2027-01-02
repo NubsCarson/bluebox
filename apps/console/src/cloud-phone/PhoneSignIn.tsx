@@ -15,10 +15,9 @@ import {
 export interface PhoneSignInProps {
   readonly agentPairCode?: string;
   readonly onSignedIn: (verified: PhoneAuthVerifyResult, dedicated?: AccountPhoneNumber) => void;
-  readonly onPreview?: () => void;
 }
 
-export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignInProps) {
+export function PhoneSignIn({ agentPairCode, onSignedIn }: PhoneSignInProps) {
   const phoneId = useId();
   const codeId = useId();
   const [phone, setPhone] = useState("");
@@ -32,7 +31,7 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
   const submitPhone = () => {
     const trimmed = phone.trim();
     if (trimmed === "") {
-      setProblem("Enter your mobile number to get a 6-digit code.");
+      setProblem("Enter your US mobile number to get a 6-digit code.");
       return;
     }
     setProblem("");
@@ -68,7 +67,7 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
   const addDedicatedNumber = () => {
     setProblem("");
     startTransition(async () => {
-      const reply = await provisionDedicatedBlueboxNumber({ carrier: "telnyx" });
+      const reply = await provisionDedicatedBlueboxNumber({});
       if (!reply.ok) {
         setProblem(reply.refusal.message);
         return;
@@ -83,25 +82,20 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
         <div className="flex items-start gap-3 rounded-xl border border-ok/40 bg-muted p-4">
           <Tick className="mt-0.5 size-5 text-ok" />
           <div className="flex flex-col gap-1">
-            <p className="text-base font-semibold text-foreground">Your number is verified for Caller ID ✓</p>
+            <p className="text-base font-semibold text-foreground">Phone number verified</p>
             <p className="text-sm text-muted-foreground">
-              Outbound calls show {formatPhoneDisplay(verified.verifiedCallerId)}.
-              {verified.freeCallEligible ? " Your 1 free call is ready." : ""}
+              Signed in as {formatPhoneDisplay(verified.verifiedCallerId)}. Cloud calls require an active $9.99/mo plan (US numbers only, 1 call at a time).
             </p>
           </div>
         </div>
 
-        {verified.agentPaired ? (
-          <Alert variant="info">Agent pairing approved in your browser. Your paired agent can now claim its key.</Alert>
-        ) : null}
-
         <div className="flex flex-col gap-3 rounded-xl border border-border bg-background p-4">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="font-semibold text-foreground">Answer missed calls in parallel?</p>
-            <span className="text-sm font-semibold text-info">$1/mo</span>
+            <p className="font-semibold text-foreground">Add a dedicated Bluebox number?</p>
+            <span className="text-sm font-semibold text-info">$1.15/mo on Twilio</span>
           </div>
           <p className="text-sm text-muted-foreground">
-            Add an optional dedicated Bluebox number so 10+ inbound callers can be answered at once with a clean carrier score.
+            Required for outbound calls on Twilio (unless verified in Twilio Outgoing Caller IDs) and for answering inbound calls, 1 call at a time.
           </p>
           {dedicated === null ? (
             <Button
@@ -112,7 +106,7 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
               onClick={addDedicatedNumber}
               className="w-full"
             >
-              Get dedicated $1/mo Bluebox number
+              Get dedicated Bluebox number ($1.15/mo on Twilio)
             </Button>
           ) : (
             <div role="status" className="flex items-center gap-2 rounded-lg border border-ok/40 bg-card px-3 py-2 text-sm text-foreground">
@@ -143,13 +137,9 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
       <div className="flex flex-col gap-1.5">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Sign in with your phone</h1>
         <p className="text-sm text-muted-foreground">
-          One 6-digit SMS code signs you in and verifies your personal Caller ID automatically. No passwords, no audio recording.
+          Enter a US mobile number to get a 6-digit SMS code. No passwords, no audio recording.
         </p>
       </div>
-
-      {agentPairCode === undefined || agentPairCode === "" ? null : (
-        <Alert variant="info">Confirming phone sign-in in your browser for a paired agent request.</Alert>
-      )}
 
       {challenge === null ? (
         <form
@@ -162,7 +152,7 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
         >
           <div className="flex flex-col gap-1.5">
             <label htmlFor={phoneId} className="text-sm font-semibold text-foreground">
-              Mobile number (US or Canada)
+              US mobile number
             </label>
             <Input
               id={phoneId}
@@ -230,13 +220,11 @@ export function PhoneSignIn({ agentPairCode, onSignedIn, onPreview }: PhoneSignI
         </form>
       )}
 
-      {onPreview === undefined ? null : (
-        <div className="border-t border-border pt-4">
-          <Button type="button" variant="outline" size="md" onClick={onPreview} className="w-full">
-            Preview multi-call Cloud Phone
-          </Button>
-        </div>
-      )}
+      <div className="border-t border-border pt-4 text-center">
+        <a href="/sign-in" className="text-sm text-info underline underline-offset-4">
+          I already have an account with my email
+        </a>
+      </div>
     </section>
   );
 }

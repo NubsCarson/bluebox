@@ -170,6 +170,8 @@ function parseInboundWebhookFields(
   }
 }
 
+const BUSY_REJECT_XML = '<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Reject reason="busy" />\n</Response>'
+
 effect function handleInboundWebhook(asked: Asked): Response!Refused {
   try requireFeatureFlag(asked)
   const kind = parseCarrierKind(asked.params.carrier)
@@ -190,12 +192,16 @@ effect function handleInboundWebhook(asked: Asked): Response!Refused {
   }
   const contentType = asked.request.headers.get("content-type") ?? ""
   const fields = parseInboundWebhookFields(kind, rawBody, contentType)
-  const accepted = try acceptInboundCall(
-    asked.env,
-    { carrier: kind, fromNumber: fields.from, toNumber: fields.to, carrierCallId: fields.carrierCallId },
-    asked.now,
-  )
-  return rawResponse(200, accepted.xml, { "content-type": "application/xml; charset=utf-8" })
+  const xml =
+    (effect {
+      const accepted = try acceptInboundCall(
+        asked.env,
+        { carrier: kind, fromNumber: fields.from, toNumber: fields.to, carrierCallId: fields.carrierCallId },
+        asked.now,
+      )
+      return accepted.xml
+    }) catch () => BUSY_REJECT_XML
+  return rawResponse(200, xml, { "content-type": "application/xml; charset=utf-8" })
 }
 
 effect function handleStatusWebhook(asked: Asked): Response!Refused {
@@ -218,16 +224,39 @@ effect function handleStatusWebhook(asked: Asked): Response!Refused {
   }
   const report = carrier.parseStatusWebhook(rawBody, asked.request.headers.get("content-type") ?? "")
   if (report !== null && report.over) {
-    try settleCall(
-      asked.env,
-      asked.params.id ?? "",
-      {
-        seconds: report.seconds,
-        status: report.answered ? "done" : "failed",
-        result: report.answered ? "The call ended." : "Nobody answered. It cost nothing.",
-      },
-      asked.now,
-    )
+    const paramId = (asked.params.id ?? "").trim()
+    let callId = paramId
+    let neverConnected = false
+    if (callId === "" && report.carrierCallId !== "") {
+      const found = try one<{ readonly id: string; readonly startedAt: number | null }>(
+        asked.env.DB,
+        `SELECT id, started_at AS startedAt FROM cloud_calls
+         WHERE carrier_call_id = ? AND status IN ('starting', 'ringing', 'talking')
+         ORDER BY created_at DESC LIMIT 1`,
+        report.carrierCallId,
+      )
+      if (found !== null) {
+        callId = found.id
+        neverConnected = found.startedAt === null
+      }
+    }
+    if (callId !== "") {
+      const billed = report.answered && !neverConnected
+      try settleCall(
+        asked.env,
+        callId,
+        {
+          seconds: billed ? report.seconds : 0,
+          status: billed ? "done" : "failed",
+          result: billed
+            ? "The call ended."
+            : neverConnected
+              ? "Caller hung up before connecting. It cost nothing."
+              : "Nobody answered. It cost nothing.",
+        },
+        asked.now,
+      )
+    }
   }
   return rawResponse(204, null)
 }
@@ -259,6 +288,7 @@ export const cloudCallRoutes: readonly PlainRoute[] = [
   { method: "POST", path: "/api/cloud/numbers/dedicated", run: postProvisionDedicated },
   { method: "DELETE", path: "/api/cloud/numbers/:id", run: deleteNumber },
   { method: "POST", path: "/carrier/inbound/:carrier", run: handleInboundWebhook },
+  { method: "POST", path: "/carrier/status/:carrier", run: handleStatusWebhook },
   { method: "POST", path: "/carrier/status/:carrier/:id", run: handleStatusWebhook },
   { method: "GET", path: "/carrier/stream/:id", run: handleStreamUpgrade },
 ]

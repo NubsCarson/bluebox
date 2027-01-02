@@ -25,7 +25,9 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
       ...carrier.envVars(),
       CLOUD_NEVER_KEY: "test-never-key-".repeat(3),
     });
-    await cloud.env.DB.prepare("UPDATE desk SET calls_open = 1, signups_open = 1, stopped = 0, day_limit = 500000000").run();
+    await cloud.env.DB.prepare(
+      "UPDATE desk SET calls_open = 1, phone_sign_in_open = 1, signups_open = 1, stopped = 0, day_limit = 500000000",
+    ).run();
   }, 60_000);
 
   afterAll(async () => {
@@ -430,4 +432,43 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
     });
     expect(replayClaim.status).toBe(403);
   }, 25_000);
+
+  test("keeps phone sign-in OFF by default behind desk.phone_sign_in_open=0 (no SMS sent, no typed phone number stored, /v1/health false)", async () => {
+    await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 0 WHERE id = 1").run();
+    try {
+      const smsBefore = carrier.verificationCodes.length;
+      const healthRes = await fetch(`${cloud.address}/v1/health`);
+      expect(healthRes.status).toBe(200);
+      const health = (await healthRes.json()) as { readonly capabilities: { readonly phone_sms_auth: boolean } };
+      expect(health.capabilities.phone_sms_auth).toBe(false);
+
+      const startOff = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
+        method: "POST",
+        headers: browserHeaders("198.51.100.77"),
+        body: JSON.stringify({ phone: "+14155550777" }),
+      });
+      expect(startOff.status).toBe(503);
+      expect(((await startOff.json()) as { readonly error: string }).error).toBe("NOT_OPEN");
+      expect(carrier.verificationCodes.length).toBe(smsBefore);
+
+      const leakedPhone = await cloud.env.DB.prepare("SELECT id FROM phone_auth_codes WHERE phone_e164 = '+14155550777'").first();
+      expect(leakedPhone).toBeNull();
+
+      const verifyOff = await fetch(`${cloud.address}/api/cloud/auth/phone/verify`, {
+        method: "POST",
+        headers: browserHeaders("198.51.100.77"),
+        body: JSON.stringify({ challengeId: "pauth_fake", code: "123456" }),
+      });
+      expect(verifyOff.status).toBe(503);
+
+      const handoffOff = await fetch(`${cloud.address}/api/cloud/auth/phone/agent/init`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.77" },
+        body: JSON.stringify({ proof: sha256Hex("secret-off") }),
+      });
+      expect(handoffOff.status).toBe(503);
+    } finally {
+      await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 1 WHERE id = 1").run();
+    }
+  });
 });

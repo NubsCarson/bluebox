@@ -225,6 +225,8 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     tagToPhrase.set(21, "Are you a real human person and are you recording this call?");
     tagToPhrase.set(22, "Press 2 for appointments now.");
     tagToPhrase.set(23, "Trigger internal brain failure now");
+    tagToPhrase.set(24, "Never call me again please take me off your list");
+    tagToPhrase.set(25, "Sure let me check the calendar for a second");
 
     carrier = await startFakeCarrier();
     cartesia = await startCartesia();
@@ -233,9 +235,8 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
 
     cerebras.say((messages) => {
       const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
-      if (lastUser.includes("Trigger internal brain failure")) {
-        cerebras.feel("refuses");
-        return "";
+      if (lastUser.includes("check the calendar")) {
+        return "Take your time, I can hold.";
       }
       if (lastUser.includes("Press 2 for appointments")) {
         return "Pressing two for appointments now. [KEYS 2] [END_CALL]";
@@ -798,6 +799,116 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     const afterMidFail = await run(getAccountCallSummary(cloud.env.DB, "acc_zero"));
     expect(afterMidFail.spentMicros).toBe(0);
     expect(afterMidFail.reservedMicros).toBe(0);
+
+    const twoTurnCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_zero", email: "zero@example.com" },
+        { to: "+14155556103", callerName: "Alex", task: "Multi-turn failure test", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`${wsOrigin}/carrier/stream/${twoTurnCall.callId}`);
+        let mediaFrames = 0;
+        let sentFirst = false;
+        let closed = false;
+        const sendSecondWhenReady = async () => {
+          for (let attempt = 0; attempt < 100 && !closed; attempt += 1) {
+            const snapshot = await run(getCloudCall(cloud.env.DB, "acc_zero", twoTurnCall.callId));
+            const blueboxCount = snapshot?.turns.filter((t) => t.who === "bluebox").length ?? 0;
+            if (blueboxCount >= 2) {
+              if (!closed) {
+                cerebras.feel("refuses");
+                ws.send(
+                  JSON.stringify({
+                    event: "media",
+                    stream_id: `str-${twoTurnCall.callId}`,
+                    media: { payload: Buffer.from(makeTaggedUtteranceMulaw(23)).toString("base64") },
+                  }),
+                );
+              }
+              return;
+            }
+            await Effect.runPromise(Effect.sleep(Duration.millis(50)));
+          }
+          if (!closed) {
+            reject(new Error("Timed out waiting for second bluebox turn before triggering failure"));
+          }
+        };
+        ws.on("error", reject);
+        ws.on("open", () => {
+          ws.send(
+            JSON.stringify({
+              event: "start",
+              stream_id: `str-${twoTurnCall.callId}`,
+              start: {
+                stream_id: `str-${twoTurnCall.callId}`,
+                call_control_id: twoTurnCall.carrierCallId,
+                custom_parameters: { callId: twoTurnCall.callId, secret: twoTurnCall.secret, direction: "outbound" },
+              },
+            }),
+          );
+        });
+        ws.on("message", (raw) => {
+          const msg = JSON.parse(wsMessageText(raw)) as { readonly event?: string };
+          if (msg.event === "media") {
+            mediaFrames += 1;
+            if (!sentFirst && mediaFrames >= 2) {
+              sentFirst = true;
+              ws.send(
+                JSON.stringify({
+                  event: "media",
+                  stream_id: `str-${twoTurnCall.callId}`,
+                  media: { payload: Buffer.from(makeTaggedUtteranceMulaw(25)).toString("base64") },
+                }),
+              );
+              void sendSecondWhenReady().catch(reject);
+            }
+          }
+        });
+        ws.on("close", () => {
+          closed = true;
+          resolve();
+        });
+      });
+    } finally {
+      cerebras.feel("well");
+    }
+    const twoTurnBroken = await run(getCloudCall(cloud.env.DB, "acc_zero", twoTurnCall.callId));
+    expect(twoTurnBroken?.turns.filter((t) => t.who === "bluebox").length).toBeGreaterThanOrEqual(2);
+    expect(twoTurnBroken?.status).toBe("failed");
+    expect(twoTurnBroken?.broke).toBe(true);
+    expect(twoTurnBroken?.chargedMicros).toBe(0);
+
+    const neverTarget = "+14155556199";
+    const neverCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_zero", email: "zero@example.com" },
+        { to: neverTarget, callerName: "Alex", task: "Check appointment", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    await driveCallRoomSocket({
+      wsUrl: `${wsOrigin}/carrier/stream/${neverCall.callId}`,
+      callId: neverCall.callId,
+      secret: neverCall.secret,
+      carrierCallId: neverCall.carrierCallId,
+      direction: "outbound",
+      utteranceMulaw: makeTaggedUtteranceMulaw(24),
+    });
+    await run(settleCall(cloud.env, neverCall.callId, { seconds: 10, status: "done", result: "Done" }, NOW));
+    const blockedRedial = await codeOf(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_zero", email: "zero@example.com" },
+        { to: neverTarget, callerName: "Alex", task: "Call again next day", maxSeconds: 120 },
+        NOW + 86_400,
+      ),
+    );
+    expect(blockedRedial).toBe("NOT_ALLOWED");
     expect(afterMidFail.activeOutbound).toBe(0);
 
     await fundAccount("acc_tight", "tight@example.com", 1, "+14155556199");

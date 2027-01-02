@@ -1,12 +1,14 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/cloud/never.md, "Story: Be left alone by every Bluebox"
 import type { D1Database } from "@cloudflare/workers-types"
-import { sha256Hex } from "@bluebox/core"
+import { sha256Hex, taskInWords, whyThisTaskIsRefused } from "@bluebox/core"
 import { dayLimitOn, left } from "../../gen/cloud__money.ts"
 import { mailboxOf } from "../access/marks.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { readDesk, readPlan, workingWallet } from "../money/gate.vibe"
+import { addMoreAndTell } from "../money/keep.vibe"
+import { standingOfPerson } from "../money/standing.vibe"
 import {
   dayOf,
   prepareCloudChargeStatements,
@@ -17,6 +19,7 @@ import {
   usedOn,
 } from "../money/wallet.vibe"
 import { keyedPrint } from "../never/keyed.ts"
+import { whoMaySpeak } from "../voices/ready.ts"
 import { DTMF_DIGITS, callsCarrierReady, carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
 import {
   billAndReleaseDedicatedNumbers,
@@ -49,6 +52,14 @@ export const RING_LIMITS = {
   failedCallsPerDay: 10,
 } as const
 
+export const INBOUND_LIMITS = {
+  callerToNumberPerHour: 3,
+  callerToNumberPerDay: 5,
+  numberPerHour: 15,
+  numberPerDay: 30,
+} as const
+
+export const CALL_WORDS_RETENTION_SECONDS = 7 * DAY_SECONDS
 export const STALE_CALL_GRACE_SECONDS = 120
 
 export interface CloudCallRecord {
@@ -175,6 +186,35 @@ effect function isOnNeverCallList(env: Env, e164: string): boolean!Refused {
   const print = try orDie(tryPromise(() => keyedPrint(secret, e164)))
   const found = try one(env.DB, "SELECT 1 FROM never_call WHERE number_hash = ?", print)
   return found !== null
+}
+
+export effect function recordNeverCallFromCloudCall(env: Env, accountId: string, rawNumber: string, now: number): boolean!! {
+  const secret = (env.CLOUD_NEVER_KEY ?? "").trim()
+  if (secret.length < SHORTEST_NEVER_SECRET) {
+    return false
+  }
+  const dialed = readNumber(rawNumber)
+  if (!mayDialNumber(dialed)) {
+    return false
+  }
+  const print = try orDie(tryPromise(() => keyedPrint(secret, dialed.number)))
+  const saidBy = try orDie(tryPromise(() => keyedPrint(secret, `account:${accountId}`)))
+  try together(env.DB, [
+    sql(
+      env.DB,
+      "INSERT INTO never_call (number_hash, added_at, by_owner) VALUES (?1, ?2, 0) ON CONFLICT (number_hash) DO UPDATE SET by_owner = MAX(by_owner, 0)",
+      print,
+      now,
+    ),
+    sql(
+      env.DB,
+      "INSERT INTO never_said (number_hash, said_by, added_at) VALUES (?, ?, ?) ON CONFLICT (number_hash, said_by) DO NOTHING",
+      print,
+      saidBy,
+      now,
+    ),
+  ])
+  return true
 }
 
 function windowStart(now: number, sizeSeconds: number): number {
@@ -504,7 +544,23 @@ export effect function settleCall(
     const callerKey = typeof account?.email === "string" && account.email !== "" ? mailboxOf(account.email) : row.accountId
     try incrementLimit(env.DB, "caller-failed-day", callerKey, windowStart(now, DAY_SECONDS), RING_LIMITS.failedCallsPerDay + 1)
   }
+  if (settled && chargedMicros > 0) {
+    try addMoreAndTell(env, row.accountId, now)
+  }
   return settled
+}
+
+effect function resolveCloudVoice(env: Env, accountId: string, rawVoice: string | undefined, now: number): string!Refused {
+  const cleaned = (rawVoice ?? "").trim()
+  if (cleaned === "" || cleaned === "ready") {
+    return "ready"
+  }
+  const standing = try standingOfPerson(env.DB, accountId, effect () => undefined, now)
+  const picked = whoMaySpeak(env, { own: standing.voices, gone: standing.gone }, cleaned)
+  if (picked === undefined) {
+    throw new Refused({ code: "NOT_FOUND", why: "That voice is not available on this account." })
+  }
+  return picked[0].providerId
 }
 
 export effect function startOutboundCall(
@@ -522,7 +578,15 @@ export effect function startOutboundCall(
   now: number,
 ): { readonly callId: string; readonly carrier: CarrierKind; readonly carrierCallId: string; readonly fromNumber: string; readonly toNumber: string; readonly secret: string }!Refused {
   try assertCloudCallsOpen(env)
-  const wallet = try workingWallet(env.DB, person.accountId)
+  const taskRefusal = whyThisTaskIsRefused(taskInWords(input.task))
+  if (taskRefusal !== undefined) {
+    throw new Refused({ code: "NOT_ALLOWED", why: taskRefusal })
+  }
+  const callerRefusal = input.callerName.trim() !== "" ? whyThisTaskIsRefused(taskInWords(input.callerName)) : undefined
+  if (callerRefusal !== undefined) {
+    throw new Refused({ code: "NOT_ALLOWED", why: callerRefusal })
+  }
+  let wallet = try workingWallet(env.DB, person.accountId)
   const plan = try readPlan(env.DB, person.accountId, now)
   if (!plan.open) {
     throw new Refused({ code: "NO_PLAN" })
@@ -537,6 +601,7 @@ export effect function startOutboundCall(
   if (try isOwnBlueboxNumber(env.DB, dialed.number)) {
     throw new Refused({ code: "BAD_REQUEST", why: "Bluebox cannot call its own dedicated number." })
   }
+  const voice = try resolveCloudVoice(env, person.accountId, input.voice, now)
   const fromResolved = try resolveOutboundCallerId(env, person.accountId, input.from, input.carrier)
   const carrier =
     selectCarrier(env, input.carrier ?? fromResolved.carrier) ?? (input.carrier === undefined ? selectCarrier(env) : undefined)
@@ -558,8 +623,13 @@ export effect function startOutboundCall(
 
   const maxSeconds = Math.max(MIN_CALL_SECONDS, Math.min(DEFAULT_MAX_CALL_SECONDS, Math.floor(input.maxSeconds ?? DEFAULT_MAX_CALL_SECONDS)))
   const reservedMicros = maxSeconds * CLOUD_CALL_RATE_MICROS_PER_SECOND
-  const walletLeft = Math.max(0, left(wallet))
+  let walletLeft = Math.max(0, left(wallet))
   const reservedNow = try readCloudReserved(env.DB, person.accountId)
+  if (reservedNow + reservedMicros > walletLeft) {
+    try addMoreAndTell(env, person.accountId, now)
+    wallet = try workingWallet(env.DB, person.accountId)
+    walletLeft = Math.max(0, left(wallet))
+  }
   const remainingDayBudget = Math.max(0, dayLimitOn(wallet, dayOf(now)) - usedOn(wallet, now))
   if (reservedNow + reservedMicros > remainingDayBudget && reservedNow + reservedMicros <= walletLeft) {
     throw new Refused({ code: "DAY_LIMIT" })
@@ -578,7 +648,7 @@ export effect function startOutboundCall(
     toNumber: dialed.number,
     callerName: input.callerName.trim(),
     task: input.task.trim(),
-    voice: (input.voice ?? "ready").trim() || "ready",
+    voice,
     secretHash,
     carrierCallId: null,
     reservedMicros,
@@ -669,6 +739,19 @@ export effect function acceptInboundCall(
   const secretHash = sha256Hex(secret)
   const fromDialed = readNumber(input.fromNumber)
   const cleanFrom = fromDialed.number !== "" ? fromDialed.number : "unknown"
+  const hourWin = windowStart(now, HOUR_SECONDS)
+  const dayWin = windowStart(now, DAY_SECONDS)
+  const inboundChecks = [
+    ["inbound-caller-number-hour", `${cleanFrom}:${ownerNumber.e164}`, hourWin, INBOUND_LIMITS.callerToNumberPerHour],
+    ["inbound-caller-number-day", `${cleanFrom}:${ownerNumber.e164}`, dayWin, INBOUND_LIMITS.callerToNumberPerDay],
+    ["inbound-number-hour", ownerNumber.e164, hourWin, INBOUND_LIMITS.numberPerHour],
+    ["inbound-number-day", ownerNumber.e164, dayWin, INBOUND_LIMITS.numberPerDay],
+  ] as const
+  for (const [scope, key, win, limit] of inboundChecks) {
+    if (!(try incrementLimit(env.DB, scope, key, win, limit))) {
+      throw new Refused({ code: "TOO_OFTEN", why: "Inbound call limit reached for this number." })
+    }
+  }
 
   try reserveCallAtomically(env.DB, {
     id: callId,
@@ -727,25 +810,24 @@ export effect function hangUpCloudCall(env: Env, accountId: string, callId: stri
   }
 }
 
-export effect function hangUpAllCloudCalls(env: Env, now: number): number!! {
-  const active = try many<{
-    readonly id: string
-    readonly carrier: CarrierKind
-    readonly carrierCallId: string | null
-    readonly status: string
-    readonly createdAt: number
-    readonly maxSeconds: number
-  }>(
-    env.DB,
-    `SELECT id, carrier, carrier_call_id AS carrierCallId, status, created_at AS createdAt, max_seconds AS maxSeconds
-     FROM cloud_calls WHERE status IN ${RUNNING} LIMIT 100`,
-  )
-  for (const row of active) {
+interface ActiveCallStopRow {
+  readonly id: string
+  readonly carrier: CarrierKind
+  readonly carrierCallId: string | null
+  readonly status: string
+  readonly createdAt: number
+  readonly startedAt: number | null
+  readonly maxSeconds: number
+}
+
+effect function stopAndSettleActiveRows(env: Env, rows: readonly ActiveCallStopRow[], reason: string, now: number): number!! {
+  for (const row of rows) {
     try together(env.DB, [
       sql(
         env.DB,
-        `UPDATE cloud_calls SET ending = 1, result = CASE WHEN result = '' THEN 'Calls were closed by the owner.' ELSE result END
+        `UPDATE cloud_calls SET ending = 1, result = CASE WHEN result = '' THEN ? ELSE result END
          WHERE id = ? AND status IN ${RUNNING}`,
+        reason,
         row.id,
       ),
     ])
@@ -754,23 +836,46 @@ export effect function hangUpAllCloudCalls(env: Env, now: number): number!! {
       carrierByKind(row.carrier).hangUp(env, row.carrierCallId) catch () => undefined
     }
     const talked = row.status === "talking"
-    const elapsed = talked ? Math.min(row.maxSeconds, Math.max(1, now - row.createdAt)) : 0
+    const elapsed = talked ? Math.min(row.maxSeconds, Math.max(1, now - (row.startedAt ?? row.createdAt))) : 0
     try settleCall(
       env,
       row.id,
       {
         seconds: elapsed,
         status: talked ? "done" : "failed",
-        result: "Calls were closed by the owner.",
+        result: reason,
         broke: !talked,
       },
       now,
     )
   }
-  return active.length
+  return rows.length
+}
+
+export effect function hangUpAccountCloudCalls(env: Env, accountId: string, now: number): number!! {
+  const active = try many<ActiveCallStopRow>(
+    env.DB,
+    `SELECT id, carrier, carrier_call_id AS carrierCallId, status, created_at AS createdAt, started_at AS startedAt, max_seconds AS maxSeconds
+     FROM cloud_calls WHERE account_id = ? AND status IN ${RUNNING} LIMIT 100`,
+    accountId,
+  )
+  return try stopAndSettleActiveRows(env, active, "The call was stopped.", now)
+}
+
+export effect function hangUpAllCloudCalls(env: Env, now: number): number!! {
+  const active = try many<ActiveCallStopRow>(
+    env.DB,
+    `SELECT id, carrier, carrier_call_id AS carrierCallId, status, created_at AS createdAt, started_at AS startedAt, max_seconds AS maxSeconds
+     FROM cloud_calls WHERE status IN ${RUNNING} LIMIT 100`,
+  )
+  return try stopAndSettleActiveRows(env, active, "Calls were closed by the owner.", now)
 }
 
 export effect function tidyCloudCalls(env: Env, now: number): number!! {
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    try hangUpAllCloudCalls(env, now)
+  }
   const stale = try many<{
     readonly id: string
     readonly status: string
@@ -830,10 +935,27 @@ export effect function tidyCloudCalls(env: Env, now: number): number!! {
   }
   try billAndReleaseDedicatedNumbers(env, now)
   const cutoff = now - 2 * DAY_SECONDS
+  const wordsCutoff = now - CALL_WORDS_RETENTION_SECONDS
   try together(env.DB, [
     sql(env.DB, "DELETE FROM cloud_call_rate_limits WHERE window_start < ?", cutoff),
     sql(env.DB, "DELETE FROM cloud_call_unique_targets WHERE window_start < ?", cutoff),
     sql(env.DB, "DELETE FROM cloud_number_verifications WHERE expires_at < ? AND verified_at IS NULL", now - DAY_SECONDS),
+    sql(
+      env.DB,
+      `DELETE FROM cloud_call_turns
+       WHERE call_id IN (SELECT id FROM cloud_calls WHERE status IN ('done', 'failed') AND COALESCE(ended_at, created_at) <= ?)`,
+      wordsCutoff,
+    ),
+    sql(
+      env.DB,
+      `UPDATE cloud_calls
+       SET from_number = '', to_number = '', caller_name = '', task = '', result = ''
+       WHERE status IN ('done', 'failed') AND COALESCE(ended_at, created_at) <= ?
+         AND (from_number <> '' OR to_number <> '' OR caller_name <> '' OR task <> '' OR result <> '')`,
+      wordsCutoff,
+    ),
+    sql(env.DB, "DELETE FROM phone_auth_codes WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM phone_auth_agent_handoffs WHERE expires_at <= ?", now - DAY_SECONDS),
   ])
   return stale.length
 }
