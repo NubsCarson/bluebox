@@ -127,7 +127,7 @@ pure def lawASecondAgentStartsNoSecondBluebox(aCallIsRunning: bool, mayWake: boo
 
 ### One small package for each agent, and the same words for all of them
 
-Somebody who likes the plugin shelf of their agent gets Bluebox from there, too. The package is one small folder for all agents. It holds the same words for the agent and the way to the installed Bluebox, and nothing of its source. When the program itself is not there yet, these words tell the agent to install it with the one line. An agent that got the package is not connected a second time. What was tried with which agent, and what was not, stands honestly in `docs/AGENTS.md`.
+Somebody who likes the plugin shelf of their agent gets Bluebox from there, too. The package is one small folder for all agents. It holds the same words for the agent and the way to the installed Bluebox, and nothing of its source. It looks for the program where the one line puts it, then on the path, and then inside the Mac app. When the program is in none of these places, these words lead to the page with the one line, and the package itself downloads nothing. An agent that got the package is not connected a second time. What was tried with which agent, and what was not, stands honestly in `docs/AGENTS.md`.
 
 ```quint
 type PackageLeadsTo = TheInstalledBluebox | TheOneLineToInstallIt
@@ -269,7 +269,7 @@ pure def lawGoneMeansGone(isAwake: bool, somethingIsLeft: bool): bool =
 
 ### What a call costs and what is left comes from Bluebox, and every no has the way on
 
-People ask their agent what the next call costs and how many minutes are left. No agent works that out: one tool says it in one sentence, with the same minutes as [the website](../console/calls.md). The words for the agent name the price, too, so that nobody takes the minutes of typed speech for minutes of calls.
+People ask their agent what the next call costs and how many minutes are left. No agent works that out: one tool says it in one sentence, with the same minutes as [the website](../console/calls.md). The words that come with the tools name the price, too, so that nobody takes the minutes of typed speech for minutes of calls. The skill names no price and sends the agent to that one tool, because some plugin shelves take no words with a price in them.
 
 When the next call is the free one, the agent hears before it that it lasts at most three minutes and that hold music counts, and passes that on. After the [free call](../cloud/free.md) the agent hears with the answer that this was it, or that it is still there and how many tries are left. When it is used up, no other call is offered before the person has the plan. Whenever a call is refused because nobody pays for it, the agent gets the address where it goes on, and says it in the chat. When everything on the Mac is ready but nobody pays for the next call, the set-up says that and the address, and not "call now".
 

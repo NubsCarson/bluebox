@@ -362,8 +362,7 @@ function installSkillToAgentRoots(skillSourcePath: string): readonly string[] {
   const home = os.homedir();
   const shared = { folder: path.join(home, ".agents", "skills"), isThere: fs.existsSync(path.join(home, ".agents")) };
   const installed: string[] = [];
-  for (const { folder, isThere } of [shared, ...skillFolders(home)]) {
-    if (!isThere) continue;
+  for (const folder of new Set([shared, ...skillFolders(home)].filter(({ isThere }) => isThere).map(({ folder: one }) => one))) {
     const targetDir = path.join(folder, "bluebox");
     fs.mkdirSync(targetDir, { recursive: true });
     const targetFile = path.join(targetDir, "SKILL.md");

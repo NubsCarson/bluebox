@@ -2,13 +2,9 @@
   "mcpServers": {
     "bluebox": {
       "command": "/bin/sh",
-      "args": ["-c", "b=~/.local/bin/bluebox; [ -x \"$b\" ] || b=bluebox; exec \"$b\" mcp --stdio --actor Codex"],
+      "args": ["-c", "for b in ~/.local/bin/bluebox \"$(command -v bluebox)\" /Applications/Bluebox.app/Contents/Resources/bluebox; do [ -x \"$b\" ] && exec \"$b\" mcp --stdio --actor Codex; done; echo 'Bluebox is not installed on this computer yet. How to install it: https://blueboxphone.com/get' >&2; exit 1"],
       "startup_timeout_sec": 60,
       "tool_timeout_sec": 180
-    },
-    "bluebox-cloud": {
-      "type": "streamable-http",
-      "url": "https://app.blueboxphone.com/mcp/openai"
     }
   }
 }

@@ -1,0 +1,31 @@
+{
+  "manifest_version": "0.3",
+  "name": "bluebox",
+  "display_name": "Bluebox",
+  "version": "0.1.2",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
+  "long_description": "This connects Claude to the Bluebox program on your Mac. It starts that program and downloads nothing. You need an iPhone, a Mac with an Apple chip and macOS 14.4 or newer, and Bluebox on that Mac: https://blueboxphone.com/get\n\nBluebox says first for whom it calls. During a call its sound and words pass through the service of Bluebox and the companies that hear, think and speak for it. No sound is recorded.",
+  "author": { "name": "Bluebox", "email": "hello@blueboxphone.com", "url": "https://blueboxphone.com" },
+  "repository": { "type": "git", "url": "https://github.com/NubsCarson/bluebox.git" },
+  "homepage": "https://blueboxphone.com",
+  "documentation": "https://docs.blueboxphone.com",
+  "support": "https://docs.blueboxphone.com/when-it-does-not-work",
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/start-bluebox.sh",
+    "mcp_config": { "command": "/bin/sh", "args": ["${__dirname}/server/start-bluebox.sh", "Claude"], "env": {} }
+  },
+  "tools": [
+    { "name": "call_start", "description": "Call somebody for the person, over their own phone" },
+    { "name": "call_status", "description": "See how the call is going, and read the answer" },
+    { "name": "call_hangup", "description": "Hang up" },
+    { "name": "calls_list", "description": "List earlier calls" },
+    { "name": "setup_next", "description": "Get this Mac ready for calls" }
+  ],
+  "tools_generated": true,
+  "keywords": ["phone", "calls", "iphone", "mac", "voice"],
+  "license": "MIT",
+  "privacy_policies": ["https://app.blueboxphone.com/privacy"],
+  "compatibility": { "platforms": ["darwin"] }
+}

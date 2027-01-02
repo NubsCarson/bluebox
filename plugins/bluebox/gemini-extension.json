@@ -1,15 +1,11 @@
 {
   "name": "bluebox",
-  "version": "0.1.0",
-  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac (or Bluebox Cloud), waits on hold, and brings back one plain answer.",
+  "version": "0.1.2",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
   "mcpServers": {
     "bluebox": {
       "command": "/bin/sh",
-      "args": ["-c", "b=~/.local/bin/bluebox; [ -x \"$b\" ] || b=bluebox; exec \"$b\" mcp --stdio --actor 'Gemini CLI'"]
-    },
-    "bluebox-cloud": {
-      "type": "http",
-      "url": "https://app.blueboxphone.com/mcp"
+      "args": ["${extensionPath}/scripts/start-bluebox.sh", "Gemini CLI"]
     }
   }
 }

@@ -1,34 +1,35 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "bluebox",
-  "displayName": "Bluebox",
-  "version": "0.1.0",
-  "logo": "assets/logo.svg",
-  "description": "Say who to call and what for. Bluebox phones in your voice over your Mac/iPhone or Bluebox Cloud, waits on hold, navigates phone menus, and brings back one plain answer.",
-  "author": { "name": "Bluebox", "url": "https://blueboxphone.com" },
+  "version": "0.1.2",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
+  "author": { "name": "Bluebox", "email": "hello@blueboxphone.com", "url": "https://blueboxphone.com" },
   "homepage": "https://blueboxphone.com",
   "repository": "https://github.com/NubsCarson/bluebox",
   "license": "MIT",
-  "keywords": ["phone", "calls", "voice", "ai-agent", "mcp", "cloud-phone"],
+  "keywords": ["phone", "calls", "iphone", "mac", "voice"],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Bluebox",
-        "shortDescription": "Never make a phone call again",
-        "longDescription": "Tell Bluebox who to call and what you need. It places the call in your voice (or a ready voice), waits on hold, navigates phone menus, never stores call recordings, and brings back one plain answer with the exact sentence that proves it. Works inside ChatGPT via Bluebox Cloud Remote MCP and on macOS via local Bluebox.",
+        "shortDescription": "Makes your phone calls",
+        "longDescription": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, gets through menus, and brings back one plain answer with the sentence that proves it. It says first for whom it calls. It makes no sound recording. Needs an iPhone, and a Mac with an Apple chip and macOS 14.4 or newer, with the Bluebox program on it.",
         "developerName": "Bluebox",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
         "websiteURL": "https://blueboxphone.com",
-        "privacyPolicyURL": "https://blueboxphone.com/privacy",
-        "termsOfServiceURL": "https://blueboxphone.com/terms",
+        "supportURL": "https://docs.blueboxphone.com/when-it-does-not-work",
+        "privacyPolicyURL": "https://app.blueboxphone.com/privacy",
+        "termsOfServiceURL": "https://app.blueboxphone.com/terms",
         "defaultPrompt": [
-          "Ask Bluebox what it costs and how to place my first free call.",
-          "Call +19375550142 and ask if they have a table for 4 on Friday at 7."
+          "Call Mom and ask if dinner on Sunday at 6 is good.",
+          "Call Luigi's in Dayton and ask for a table for 4 on Friday at 7.",
+          "What did the dentist say on the phone?"
         ],
-        "composerIcon": "./assets/logo.svg",
+        "composerIcon": "./assets/icon.png",
         "logo": "./assets/icon.png"
       }
-    }
+    },
+    "com.nousresearch.hermes": { "servers": { "bluebox": { "trust": "untrusted" } } }
   }
 }

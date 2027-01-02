@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.blueboxphone/bluebox",
+  "title": "Bluebox Phone",
+  "description": "Calls people for you over your own iPhone. Needs a Mac and the Bluebox program on it.",
+  "version": "0.1.2",
+  "websiteUrl": "https://blueboxphone.com",
+  "repository": { "url": "https://github.com/NubsCarson/bluebox", "source": "github" },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/NubsCarson/bluebox/releases/download/v0.1.2/bluebox.mcpb",
+      "fileSha256": "957873e0ee1bc099ded46e616f2aebb30b2dba8d6ef72a7d33ab2fda0e1ef5fe",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}
