@@ -2,12 +2,13 @@
 
 # bluebox
 
-**Your own voice and your own phone line, for any AI agent.**
+**Your own voice and a real phone line, for you or any AI agent.**
 
-Say who to call and what for, or let your AI app say it. Bluebox phones over your own iPhone and tells you what came out. The voice, the ears and the brain are hosted. Your Mac is only the bridge to your phone line.
+Say who to call and what for, or let your AI agent say it. Call over your own iPhone and Mac from your own number, or call from any device or agent with Cloud Phone. The voice, the ears and the brain run on hosted paid inference (`app.blueboxphone.com`).
 
 <p>
   <a href="https://blueboxphone.com"><img src="https://img.shields.io/badge/Website-blueboxphone.com-0037ff?style=for-the-badge" alt="blueboxphone.com" /></a>
+  <a href="https://docs.blueboxphone.com"><img src="https://img.shields.io/badge/Docs-docs.blueboxphone.com-0037ff?style=for-the-badge" alt="docs.blueboxphone.com" /></a>
   <a href="#formal-verification"><img src="https://img.shields.io/badge/Rules-Proved_in_Dafny-15803d?style=for-the-badge" alt="Rules proved in Dafny" /></a>
   <a href="https://vibestack.fun"><img src="https://img.shields.io/badge/Built_on-Vibestack-18181b?style=for-the-badge" alt="Built on Vibestack" /></a>
   <a href="https://vibelang.sh"><img src="https://img.shields.io/badge/Written_in-VibeLang-18181b?style=for-the-badge" alt="Written in VibeLang" /></a>
@@ -22,7 +23,7 @@ Say who to call and what for, or let your AI app say it. Bluebox phones over you
 
 ## Start
 
-**In the AI agent you already use.** You need an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US. Paste this into Claude Code, Codex, OpenCode or another agent that can use a terminal:
+**In the AI agent you already use (Mac + iPhone, your own number).** You need an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US. Paste this into Claude Code, Codex, Gemini / Antigravity, OpenCode or another agent that can use a terminal:
 
 ```text
 Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
@@ -34,9 +35,11 @@ Your agent does the rest with you, one small step after the other: sign in, add 
 Call Luigi's in Dayton and get me a table for 4 on Friday at 7.
 ```
 
-Your agent comes back with the answer. "What exactly did they say?", "call Mom and ask about Sunday", "delete that call" and "pick up for me until 5" work as well. Which agents were tried, and how, stands in [docs/AGENTS.md](docs/AGENTS.md).
+Your agent comes back with the answer. "What exactly did they say?", "call Mom and ask about Sunday", "delete that call" and "pick up for me until 5" work as well. Full setup guides live at [docs.blueboxphone.com](https://docs.blueboxphone.com) and in [docs/AGENTS.md](docs/AGENTS.md).
 
-To get rid of it, say "take Bluebox off this Mac", or run `~/.local/bin/bluebox uninstall`. It first says what goes and what stays. `~/.local/bin/bluebox quit` only lets it sleep.
+**Without a Mac (Cloud Phone & Remote MCP).** Connect any remote agent directly over Streamable HTTP MCP with OAuth 2.1 PKCE — `https://app.blueboxphone.com/mcp` (Claude, Codex, Gemini / Antigravity) or `https://app.blueboxphone.com/mcp/openai` (ChatGPT) — call from the browser at [app.blueboxphone.com/phone](https://app.blueboxphone.com/phone), use the native SwiftUI iPhone app ([`apps/ios`](apps/ios)), or run `bluebox call live --cloud` from macOS, Linux, or Windows. Cloud Phone uses hosted paid inference on the `$9.99/mo` plan plus a dedicated US number (`$1/mo` Telnyx or `$1.15/mo` Twilio), US only, 1 call at a time (no free cloud call).
+
+To get rid of a local install, say "take Bluebox off this Mac", or run `~/.local/bin/bluebox uninstall`. It first says what goes and what stays. `~/.local/bin/bluebox quit` only lets it sleep.
 
 **Without an agent**, on a Mac or Linux, in a terminal:
 
@@ -45,16 +48,16 @@ curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/ins
 ~/.local/bin/bluebox serve
 ```
 
-The first line takes one to six minutes and downloads no models. What it downloads lies in `~/.local/share/bluebox` and goes with `uninstall`. On Linux Bluebox can speak and practise with your key, but it calls nobody. It never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. After an update, the one that is awake makes room for the new one by itself when your agent needs it and no call is running.
+The first line takes one to six minutes and downloads no models. What it downloads lies in `~/.local/share/bluebox` and goes with `uninstall`. On Linux or Windows, Bluebox speaks, rehearses, and routes `--cloud` calls over HTTPS with your hosted key (iPhone Continuity requires a Mac). It never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. After an update, the one that is awake makes room for the new one by itself when your agent needs it and no call is running.
 
-Leave the second line running. In another terminal, enter your Bluebox key once and open the Control Panel:
+Or start the daemon and open the Control Panel in a single step with `~/.local/bin/bluebox open`. Otherwise leave `bluebox serve` running and in another terminal enter your Bluebox key once and open the Control Panel:
 
 ```sh
 ~/.local/bin/bluebox key add
 ~/.local/bin/bluebox console
 ```
 
-You make the key on your account page at [app.blueboxphone.com](https://app.blueboxphone.com/account), where you also copy your voice. **The hosted service is not open yet**, so today nobody can get a key. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
+Create your key (`bbx_key_...`) at [app.blueboxphone.com](https://app.blueboxphone.com/keys), where you can also copy your own voice. Your first Mac call is free (up to 3 minutes, no card); after that, one `$9.99/mo` plan covers paid inference (~7¢/min blended) with optional `$10`, `$25`, or `$100` top-ups whose unused balance never expires. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
 
 A practice call, where no phone rings:
 
@@ -78,39 +81,35 @@ Let Bluebox pick up calls to your iPhone while you cannot. It is off until you s
 ~/.local/bin/bluebox pick-up on --until 5pm
 ```
 
-This part is new and was tried only with a pretend phone so far, never with a real caller.
+This part is new and has been tried only with our own test line so far.
 
 ## What Runs Where
 
-| | On your computer | Hosted by us |
+| | On your computer (Mac + iPhone) | Hosted by Bluebox (`app.blueboxphone.com`) |
 | --- | --- | --- |
-| What it does | The sound in and out, dialing, hanging up, your safety settings, your saved numbers, the door for your agents | The voice (a ready one, or your own, copied with your consent), the ears and the brain |
-| Costs | Nothing. MIT licensed | Your first call is free. Then $9.99 a month, all of it money for what is spoken, heard and thought |
-| Account | None | An email address and a key |
+| What it does | The sound in and out, dialing over your iPhone from your own number, hanging up, your safety settings, saved numbers, and local MCP | Paid inference for voice (ready or your own cloned voice), ears, and brain; plus Cloud Phone (`CallRoom` Durable Object, `/phone`, `/v1/*` REST API, and Remote MCP `/mcp` & `/mcp/openai`) |
+| Costs | Nothing. MIT licensed | First Mac call free (up to 3 min, no card). Then `$9.99/mo` paid inference (~7¢/min blended) + `$10`/`$25`/`$100` top-ups (unused balance never expires). Cloud Phone adds a dedicated US number (`$1/mo` Telnyx or `$1.15/mo` Twilio; no free cloud call) |
+| Account | None | An email address and a key (`bbx_key_...`) or OAuth 2.1 session |
 
-**Real calls need a Mac, and somebody who starts them.** That is you, or an AI app that you connected once. Nothing else is asked: no list of allowed numbers, no yes for each call. Bluebox still never calls emergency numbers, numbers that cost extra, or somebody who said never to call again. Stop ends everything at once, and the next call works again right away. If you want to be asked before each call, switch it on: `bluebox policy ask on` ([what connected apps can and cannot do](#who-can-start-a-call)). After 30 minutes Bluebox ends a real call by itself: it says goodbye and hangs up.
+**Every call needs a person or a connected app to start it.** On a Mac + iPhone, Bluebox calls from your own number; without a Mac, Cloud Phone calls from your dedicated US number (US only, 1 call at a time). Nothing else is asked: no list of allowed numbers, no yes for each call. Bluebox still never calls emergency numbers, numbers that cost extra, or somebody who said never to call again. Stop ends everything at once, and the next call works again right away. If you want to be asked before each local Mac call, switch it on: `bluebox policy ask on` ([what connected apps can and cannot do](#who-can-start-a-call)). After 30 minutes Bluebox ends a real call by itself: it says goodbye and hangs up.
 
 **A call never goes silent.** Before a call goes out, Bluebox has its first words and its goodbyes ready as sound, and has checked that the voice, the ears and the brain answer. If not, nobody is called. When your money runs out in a call, it says goodbye and hangs up.
 
 ## What It Does
 
-1. **Any agent:** Works with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
-2. **Your own voice:** `127.0.0.1:4290` answers Cartesia- and OpenAI-compatible requests for speaking and listening and passes them to the hosted service with your key, so your programs need no key of their own.
-3. **A phone that your AI app can use:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`), your own phone company account (`Carrier`), **`Rehearsal`** calls that dial nobody, plus the **Cloud Phone V2** engine (`apps/cloud`, `apps/console` `/phone` PWA, and native SwiftUI `apps/ios` — currently dark-launched behind `CLOUD_CALLS_ENABLED="0"`, see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). A connected AI app can find a place (`place_find`), start a call with who and what (`call_start`), follow it (`call_status`), hang up (`call_hangup`), and have your own phone picked up (`pick_up`). You keep the stop button, the switch for being asked first, and the list of people who said never to call again. Bluebox does not record calls; it keeps the written turns.
+1. **Any agent:** Works with **Claude Code, Codex / ChatGPT, Gemini / Antigravity, Claude, Grok Bot, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, local **`stdio` MCP**, **Hosted Remote MCP** (`https://app.blueboxphone.com/mcp` and `/mcp/openai` with OAuth 2.1 PKCE + DCR), **Public REST `/v1/*` API** (`/v1/openapi.json`), or **`@elizaos/plugin-bluebox`**.
+2. **Your own voice:** `127.0.0.1:4290` (and `https://app.blueboxphone.com`) answer Cartesia- and OpenAI-compatible requests for speaking and listening (`/v1/voices`, `/v1/audio/speech`, `/tts/bytes`, `/v1/audio/transcriptions`).
+3. **A phone that you or your AI app can use:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`), your own phone company account (`Carrier`), **`Rehearsal`** calls that dial nobody, plus **Cloud Phone** (`apps/cloud` `CallRoom` Durable Object, `apps/console` `/phone` web app, native SwiftUI iPhone app in `apps/ios`, and CLI `bluebox call live --cloud`). A connected AI app can start a call with who and what (`call_start`), follow it (`call_status`), send keypad tones, hang up (`call_hangup`), and on Mac have your phone picked up (`pick_up`). You keep the stop button, the switch for being asked first, and the list of people who said never to call again. Bluebox never records call audio.
 
 ---
 
 ## Connect an Agent
 
-The install line connects the agent that ran it. For another one on the same computer: `~/.local/bin/bluebox apps` shows them, and `~/.local/bin/bluebox apps connect codex` gives Bluebox to one of them. The packages for the plugin shelves of the agents are in [`plugins/bluebox`](plugins/bluebox), and [docs/AGENTS.md](docs/AGENTS.md) says how to get each of them. While `bluebox serve` is running, this button opens Cursor on your computer with a line for it already typed. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) is what it reads:
+**Remote agents (no Mac required):** Connect **ChatGPT** to `https://app.blueboxphone.com/mcp/openai` or **Claude / Codex / Gemini / Antigravity** to `https://app.blueboxphone.com/mcp` over Streamable HTTP MCP with OAuth 2.1 PKCE + RFC 7591 DCR (with strict Human Airgap consent pages). Direct HTTP integrations can also use the Bearer-key REST API at `https://app.blueboxphone.com/v1/*` (OpenAPI 3.1 schema at `/v1/openapi.json` and `/.well-known/openapi.json`).
 
-<p>
-  <a href="https://cursor.com/link/prompt?text=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Cursor-1D4ED8?style=for-the-badge" alt="Launch in Cursor" /></a>
-</p>
+**Local agents (Mac + iPhone):** The install line connects the agent that ran it. For another one on the same computer: `~/.local/bin/bluebox apps` shows them, and `~/.local/bin/bluebox apps connect codex` gives Bluebox to one of them. The agent packages are in [`plugins/bluebox`](plugins/bluebox), and [docs.blueboxphone.com](https://docs.blueboxphone.com) + [docs/AGENTS.md](docs/AGENTS.md) explain each one. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) (also live at `https://blueboxphone.com/SKILL.md`) is what agents read.
 
-An agent on a website, such as ChatGPT or Claude in the browser, runs on another computer and cannot read `127.0.0.1` on yours. It needs a public address for your Bluebox (`serve --issuer <url>`), and you pair it there.
-
-> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (buttons that open **Antigravity, Codex, Claude Code, Grok Bot, Claude, Cursor, OpenClaw and Hermes** on this computer and the ChatGPT website) and run **`pnpm bluebox console`** for the local **Control Panel** (when a call goes out, the call that runs, connected apps, setup, and Stop).
+> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (buttons for **Claude Code, Codex / ChatGPT, Gemini / Antigravity, Grok Bot, OpenClaw and Hermes**) and run **`pnpm bluebox open`** (or **`pnpm bluebox console`**) for the local **Control Panel** (when a call goes out, the call that runs, connected apps, setup, and Stop).
 
 ---
 
@@ -184,7 +183,7 @@ If you make calls from your Mac, your `BlueboxHelper` may be too old to close th
 
 ## In-Chat Voice Mode (Control Any Agent by Voice)
 
-Control **any AI agent directly inside its own chat session** (**Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes**, or any shell-capable agent) by voice while your agent keeps its tools, memory, and workspace context:
+Control **any AI agent directly inside its own chat session** (**Claude Code, Codex, Gemini / Antigravity, OpenClaw, Hermes**, or any shell-capable agent) by voice while your agent keeps its tools, memory, and workspace context:
 
 ```sh
 pnpm --silent bluebox talk --once --say "Voice mode is on. What would you like me to do?" --listen --json
@@ -217,31 +216,32 @@ What counts in a call is the time from the last word of the other person to the 
 
 ```mermaid
 flowchart LR
-  subgraph Agents["Any Agent"]
-    A1["Local MCP (stdio): Antigravity, Claude Code, Codex, Grok Bot, Cursor, OpenClaw, Hermes, Homou CRM, AutoGTM"]
-    A2["Remote MCP (OAuth 2.1 PKCE HTTP): ChatGPT, Claude, Mobile Agents"]
-    A3["ElizaOS v4 (@elizaos/plugin-bluebox): Local ASR/TTS + Actions"]
-    A4["Cartesia & OpenAI SDK Drop-In Clients"]
+  subgraph Agents["Any Agent or App"]
+    A1["Local MCP (stdio): Claude Code, Codex, Gemini / Antigravity, Grok Bot, OpenClaw, Hermes, Homou CRM, AutoGTM"]
+    A2["Hosted Remote MCP (OAuth 2.1 PKCE HTTP): ChatGPT (/mcp/openai), Claude (/mcp), Codex, Gemini"]
+    A3["Public REST /v1/* API, OpenAPI 3.1, iPhone App (apps/ios) & /phone Web App"]
+    A4["ElizaOS v4 (@elizaos/plugin-bluebox) & Cartesia / OpenAI SDK Clients"]
   end
 
-  subgraph Daemon["Bluebox Unified Daemon (127.0.0.1:4290 · Node 26 · VibeLang)"]
+  subgraph Daemon["Bluebox Local Daemon (127.0.0.1:4290 · Node 26 · VibeLang)"]
     CORE["@bluebox/core\nRules proved in Dafny\nVoice · Policy · Call · Pairing"]
     MCP["@bluebox/mcp\n22 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
-    PHONE["@bluebox/phone\nSQLite WAL · CallBrain · Chat-Relay\nCarrier SIP/Streams · Mac Continuity"]
+    PHONE["@bluebox/phone\nSQLite WAL · CallBrain · Chat-Relay\nCarrier SIP/Streams · Mac Continuity · --cloud"]
     UI["apps/console\nYour calls, Control Panel & Setup"]
   end
 
-  subgraph Hosted["Hosted by Bluebox (your key)"]
-    TTS["Your own copied voice"]
-    STT["Ears"]
-    LLM["Brain"]
+  subgraph Hosted["Bluebox Cloud (app.blueboxphone.com · Paid Inference)"]
+    TTS["Voice (Cartesia ready + cloned)"]
+    STT["Ears (Deepgram / Whisper)"]
+    LLM["Brain (Cerebras + fallback)"]
+    CALLS["Cloud Phone (CallRoom DO · Telnyx / Twilio · /v1/calls · /mcp)"]
   end
 
-  CA["Bridge to your phone line (macOS CoreAudio): BlackHole 2ch · bluebox-audio-tap · bluebox-audio-route · bluebox_mac_duplex --bridge"]
+  CA["Mac Phone Continuity (macOS CoreAudio): BlackHole 2ch · bluebox-audio-tap · bluebox-audio-route · BlueboxHelper.app"]
 
   A1 <--> MCP
-  A2 <--> MCP
-  A3 <--> MCP
+  A2 <--> CALLS
+  A3 <--> CALLS
   A4 <--> Daemon
   MCP <--> CORE
   PHONE <--> CORE
@@ -489,13 +489,13 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 | `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 22 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `setup`, `talk`, `brain`, `contacts`, `doctor`, direct SIP/RTP & Media Streams, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
-| `apps/console` | `@bluebox/console` | The pages: the site (`/`), prices, the guide, accounts for the hosted service, the Cloud Phone PWA (`/phone`), and the local console (`/console`) |
-| `apps/cloud` | `@bluebox/cloud` | The hosted service: voice, ears, brain, accounts, money, and the Cloud Phone V2 Durable Object engine (`CallRoom`, dark-launched behind `CLOUD_CALLS_ENABLED="0"`). Off unless its owner switches it on |
-| `apps/mac` | Bluebox for the Mac | The same program with a window, a panel and a menu bar sign, for people without an AI agent. There is no download yet |
-| `apps/ios` | Bluebox Phone (iOS) | Native SwiftUI iOS 17+ app for Cloud Phone V2 (see [`apps/ios/README.md`](apps/ios/README.md)) |
-| `site` | `@bluebox/site` | The website: its front page, the calls to listen to and the articles. `pnpm site:check` also compares what it claims with the program |
-| `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install |
-| `plugins/bluebox` | Agent Packages | One small package for Claude Code, Codex, Cursor, Antigravity and Gemini CLI, with the same skill |
+| `apps/console` | `@bluebox/console` | The pages at `app.blueboxphone.com`: account sign-in, voice cloning, billing, Cloud Phone (`/phone`), and the local Control Panel (`/console`) |
+| `apps/cloud` | `@bluebox/cloud` | Hosted Cloudflare Worker (`app.blueboxphone.com`): paid-inference voice, ears & brain, Stripe billing, Cloud Phone (`CallRoom` Durable Object, Telnyx/Twilio), Public REST `/v1/*` API + OpenAPI 3.1, and Remote MCP (`/mcp`, `/mcp/openai`) with OAuth 2.1 PKCE |
+| `apps/mac` | Bluebox for the Mac | Native SwiftUI Mac app with bundled sound driver (`BlueboxSound.driver`), helpers, and Developer ID notarization scripts |
+| `apps/ios` | Bluebox Phone (iOS) | Native SwiftUI iOS 17+ app for Cloud Phone (see [`apps/ios/README.md`](apps/ios/README.md)) |
+| `site` | `@bluebox/site` | The marketing website (`blueboxphone.com`): interactive front page, sample calls, `/get`, and articles. `pnpm site:check` compares claims against the code |
+| `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install (`refs/tags/stable`) |
+| `plugins/bluebox` | Agent Packages | One small package for Claude Code, Codex / ChatGPT, and Gemini / Antigravity, with local and remote MCP entries |
 | `skills/bluebox/SKILL.md` | Agent Skill | Onboarding skill for any agent, served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
 | `docs/AGENTS.md` | Agents | Which AI agents work with Bluebox, what was tried and how, and what has to happen on the day of a release |
@@ -510,7 +510,7 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 
 ## Hosting
 
-The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain, plus the Cloud Phone V2 engine (dark-launched behind `CLOUD_CALLS_ENABLED="0"` — see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). Your first call is free. Then $9.99 a month. **Public sign-ups are not open yet.** In V1 it makes no phone calls itself: a call goes out over your own phone line, from your own computer.
+The hosted service lives in [`apps/cloud`](apps/cloud) and runs at [app.blueboxphone.com](https://app.blueboxphone.com) (docs at [docs.blueboxphone.com](https://docs.blueboxphone.com)): paid-inference voice, ears and brain, Stripe billing, the Public REST `/v1/*` API + OpenAPI 3.1, Hosted Remote MCP (`/mcp` and `/mcp/openai`), and the Cloud Phone engine (`CallRoom` Durable Object — see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). On Mac + iPhone your first call is free (up to 3 minutes, no card); after that one `$9.99/mo` plan covers paid inference (~7¢/min blended) with `$10`, `$25`, or `$100` top-ups whose unused balance never expires. Cloud Phone adds a dedicated US number (`$1/mo` Telnyx or `$1.15/mo` Twilio, US only, 1 call at a time, no free cloud call).
 
 You can try all of it on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
 
