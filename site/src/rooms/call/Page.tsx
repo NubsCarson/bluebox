@@ -129,8 +129,17 @@ export default function Call({ house }: { readonly house: House }) {
               Next<span className="sl-what">: {ERRANDS[at + 1].next}</span>
             </button>
           ) : last ? (
-            <Go />
-          ) : null}
+            <>
+              <a className="bb-voice sl-voice sl-voice-end" href="/try-your-voice">
+                Clone your voice
+              </a>
+              <Go />
+            </>
+          ) : (
+            <a className="bb-voice sl-voice" href="/try-your-voice">
+              Clone your voice
+            </a>
+          )}
         </div>
       </div>
     </main>

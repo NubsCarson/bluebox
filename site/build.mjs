@@ -342,14 +342,14 @@ export function headTags(page, { index = true } = {}) {
 
 function footer(site) {
   const groups = [
-    ["Bluebox", [["/call", "1 Hear a call"], ["/prices", "2 Prices"], ["/dave", "3 Hold music"], ["/blog", "5 Things to read on hold"], ["/how", "6 Who, what, go"], ["/truth", "* The truth"], ["/get", "# Get in line"]]],
+    ["Bluebox", [["/call", "1 Hear a call"], ["/prices", "2 Prices"], ["/dave", "3 Hold music"], ["/blog", "5 Things to read on hold"], ["/how", "6 Who, what, go"], ["/truth", "* The truth"], ["/get", site.truth.open ? "# Get Bluebox" : "# Get in line"]]],
     ["Does it work for me?", [["/for/your-first-call", "Your first call is free"], ["/for/your-own-voice", "Your own voice"], ["/for/deaf-and-hard-of-hearing", "Deaf and hard of hearing"], ["/for/calling-for-a-parent", "Calling for a parent"], ["/for/english-is-my-second-language", "English is my second language"]]],
     ["Calls it takes", [["/for/phone-anxiety", "Phone anxiety"], ["/for/appointments", "Appointments"], ["/for/bills", "Bills"], ["/for/customer-service", "Waiting on hold"], ["/for/busy-people", "Busy people"]]],
     ["For work", [["/for/small-business", "Small business"], ["/for/sales", "Sales"], ["/for/real-estate", "Real estate"], ["/for/recruiters", "Recruiters"]]],
-    ["The rest", [["/privacy", "Privacy"], ["/terms", "Terms"]]],
+    ["The rest", [["https://docs.blueboxphone.com", "Docs"], ["/privacy", "Privacy"], ["/terms", "Terms"]]],
   ];
   return `<footer class="foot"><nav aria-label="Footer">${groups
-    .map(([title, links]) => `<div><h2>${title}</h2><ul>${links.filter(([href]) => site.known(href)).map(([href, name]) => `<li><a href="${href}">${name}</a></li>`).join("")}</ul></div>`)
+    .map(([title, links]) => `<div><h2>${title}</h2><ul>${links.filter(([href]) => !href.startsWith("/") || site.known(href)).map(([href, name]) => `<li><a href="${href}">${name}</a></li>`).join("")}</ul></div>`)
     .join("")}</nav></footer>`;
 }
 
@@ -369,7 +369,7 @@ ${headTags(page, { index })}
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>${strip === "" ? "" : `\n<p class="strip">${strip}</p>`}
-<header><div><a class="home" href="/" aria-label="bluebox Home">${mark}<span>bluebox</span></a><nav aria-label="Main"><a href="/blog">Things to read on hold</a><a href="/get">Get in line</a></nav></div></header>
+<header><div><a class="home" href="/" aria-label="bluebox Home">${mark}<span>bluebox</span></a><nav aria-label="Main"><a href="/blog">Things to read on hold</a><a href="/get">${site.truth.open ? "Get Bluebox" : "Get in line"}</a></nav></div></header>
 <main id="main">${main}</main>
 ${footer(site)}
 </body>
@@ -463,7 +463,7 @@ function blogIndex(site, posts) {
   const list = posts.filter((post) => site.known(post.path)).toReversed();
   return `<article><h1>Things to read on hold.</h1><ul class="cards posts">${list
     .map((post) => `<li><a href="${post.path}"><strong>${curly(escape(post.h1))}</strong><span>${curly(escape(post.card))}</span><span class="wait">${waitOf(post)}</span></a></li>`)
-    .join("")}</ul><h2 id="for">Does it work for me?</h2><ul class="cards posts">${audiences(site).map((page) => `<li><a href="${page.path}"><strong>${curly(escape(page.h1))}</strong><span>${curly(escape(page.card))}</span></a></li>`).join("")}</ul><p><a href="/feed.xml">The same as a feed</a>, for people who still use a feed reader. We respect you.</p><p class="legal"><a href="/privacy">Privacy</a> <a href="/terms">Terms</a></p></article>`;
+    .join("")}</ul><h2 id="for">Does it work for me?</h2><ul class="cards posts">${audiences(site).map((page) => `<li><a href="${page.path}"><strong>${curly(escape(page.h1))}</strong><span>${curly(escape(page.card))}</span></a></li>`).join("")}</ul><p><a href="/feed.xml">The same as a feed</a>, for people who still use a feed reader. We respect you.</p><p class="legal"><a href="https://docs.blueboxphone.com">Docs</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a></p></article>`;
 }
 
 function feed(posts) {
@@ -492,7 +492,8 @@ function forAssistants(pages, { truth, facts: { ours } }) {
 - Whoever says on the phone never to be called again is not called again by that person's Bluebox.
 - It needs an iPhone and a Mac with an Apple chip and macOS 14.4 or later, with the same Apple account. Once, before the first call, the Mac needs a sound part and two permissions, and Bluebox leads the person through that. There is no version for Windows, Android or Intel Macs. It starts in the US, and speaks only English.
 - Cartesia hears and speaks, Cerebras thinks, and Cloudflare is the spare for hearing and thinking. No sound is recorded. During a call its sound and words pass through Bluebox's service and these companies. The written call is kept on the person's Mac and nowhere at Bluebox. What an AI agent reads of it goes to the maker of that agent's model.
-- It does not answer incoming calls.
+- It can pick up for you when you switch that on. We have only tried that with our own test line.
+- Documentation: https://docs.blueboxphone.com (machine-readable index: https://docs.blueboxphone.com/llms.txt)
 - A call ends after 30 minutes at the latest.
 - ${truth.callsWithoutOwnVoice ? "It speaks in a ready voice, or in a copy of the person's own voice, if they want. Only the own voice can be copied." : "Today a call needs a copy of the person's own voice first. Only their own voice can be copied."}
 - ${ours["first-call"]} At most 3 minutes, and hold music counts. A ready voice speaks, and it needs no card. After that a plan pays. It is one call for each person and one for each Mac, as long as the free calls of that day last. When nobody picks up, it is still there, for up to 3 tries.

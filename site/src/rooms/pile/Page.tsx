@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useRef, useState } from "react";
 
+import { Go } from "../../Go.tsx";
 import { href } from "../../place.ts";
 import type { House } from "../../room.ts";
 import { IS_OPEN } from "../../today.ts";
@@ -30,6 +31,7 @@ export default function Front({ house }: { readonly house: House }) {
   const [told, setTold] = useState("");
   const [over, setOver] = useState(false);
   const [plain, setPlain] = useState(false);
+  const [wrote, setWrote] = useState(false);
   const isLifted = useTold(house.lifted);
 
   const show = useCallback((stage: HTMLElement | null) => {
@@ -49,7 +51,7 @@ export default function Front({ house }: { readonly house: House }) {
       try {
         const pile = new Pile(
           { stage, canvas, strip, speech, input, pills: pillsRef.current },
-          { say: setSaid, tell: setTold, end: setOver, wrote: () => undefined, broken: () => setPlain(true) },
+          { say: setSaid, tell: setTold, end: setOver, wrote: () => setWrote(true), broken: () => setPlain(true) },
           calm.matches,
         );
         now = pile;
@@ -126,6 +128,9 @@ export default function Front({ house }: { readonly house: House }) {
                 <span>{fact}</span>{" "}
               </Fragment>
             ))}
+            <a className="docs-link" href="https://docs.blueboxphone.com">
+              Docs
+            </a>
           </p>
         </div>
         <div className="does">
@@ -134,13 +139,16 @@ export default function Front({ house }: { readonly house: House }) {
               Put it all off again
             </button>
           ) : (
-            <a className="again" href="/try-your-voice">
+            <button type="button" className="again" onClick={() => play?.mine()}>
+              {wrote ? "Throw another" : "Throw your own"}
+            </button>
+          )}
+          <div className="actions">
+            <a className="bb-voice" href="/try-your-voice">
               Clone your voice
             </a>
-          )}
-          <a className="bb-go" href="/sign-in">
-            Sign up
-          </a>
+            <Go />
+          </div>
         </div>
       </div>
     </main>

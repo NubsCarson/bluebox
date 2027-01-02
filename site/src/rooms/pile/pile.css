@@ -169,6 +169,18 @@
   text-wrap: pretty;
 }
 
+.pile .says .docs-link {
+  margin-left: 10px;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.pile .says .docs-link:hover {
+  color: var(--bb-cream);
+}
+
 .pile .says span {
   display: inline-block;
 }
@@ -176,7 +188,14 @@
 .pile .does {
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: 22px;
+  flex: none;
+}
+
+.pile .actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   flex: none;
 }
 
@@ -190,12 +209,8 @@
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 5px;
+  white-space: nowrap;
   cursor: pointer;
-}
-
-.pile a.again {
-  display: inline-flex;
-  align-items: center;
 }
 
 .pile :is(.hang, .again, .strip a):focus-visible {
@@ -282,7 +297,21 @@
   }
 
   .pile .does {
-    gap: 20px;
+    gap: 16px;
+  }
+
+  .pile .actions {
+    gap: 10px;
+  }
+
+  .pile .strip .bb-voice {
+    padding: 0 18px;
+    font-size: 16px;
+  }
+
+  .pile .strip .bb-go {
+    padding: 0 22px;
+    font-size: 18px;
   }
 }
 
@@ -319,12 +348,28 @@
   }
 
   .pile .does {
-    justify-content: space-between;
-    gap: 14px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .pile .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .pile .strip .bb-voice,
+  .pile .strip .bb-go {
+    padding: 0 14px;
+    font-size: 16px;
   }
 
   .pile .again {
-    font-size: 17px;
+    min-height: 32px;
+    align-self: flex-start;
+    font-size: 16px;
     text-align: left;
   }
 }
@@ -351,6 +396,12 @@
   .pile .strip .bb-go {
     height: 42px;
     font-size: 17px;
+  }
+
+  .pile .strip .bb-voice {
+    height: 42px;
+    padding: 0 16px;
+    font-size: 15px;
   }
 
   .pile .speech {
