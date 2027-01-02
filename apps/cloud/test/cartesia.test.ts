@@ -212,6 +212,7 @@ describe("Hosted speech with the voices of Cartesia", () => {
     const leave = new AbortController();
     const waiting = sayDirectly(cloud, accountId, voiceId, "pcm", "Hello", leave.signal);
     await expect.poll(cartesia.turnedAway, { interval: 5 }).toBeGreaterThan(away);
+    await Effect.runPromise(Effect.sleep("50 millis"));
     leave.abort();
     await expect(waiting).rejects.toMatchObject({ code: "PROVIDER_FAILED" });
     await expect.poll(openHolds, { timeout: 2_000 }).toBe(0);
