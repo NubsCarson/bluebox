@@ -2,6 +2,7 @@
 import type { OpenCalls, PersonCalls } from "@bluebox/core"
 import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
 import { phoneAuthRoutes } from "./access/phone-auth.vibe"
+import { publicApiRoutes } from "./api/v1.vibe"
 import { brainRoutes } from "./brain/calls.vibe"
 import { cloudCallRoutes } from "./calls/calls.vibe"
 import type { Env } from "./env.vibe"
@@ -10,6 +11,7 @@ import { freeRoutes } from "./free/calls.vibe"
 import type { OpenHandlers, PersonHandlers } from "./handlers.vibe"
 import { MAX_JSON_BYTES, afterwards, json, readBytes, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
 import { linkOpenCalls, linkPersonCalls, linkRoutes } from "./links/calls.vibe"
+import { cloudMcpRoutes } from "./mcp/routes.vibe"
 import { leftRoutes } from "./money/left.vibe"
 import { moneyOpenCalls, moneyOwnerCalls, moneyPersonCalls, moneyRoutes } from "./money/calls.vibe"
 import { neverRoutes } from "./never/never.vibe"
@@ -75,6 +77,8 @@ effect function asKeeper(begun: Asked, run: (asked: Asked, keeper: Keeper) => Re
 
 const routes: readonly PlainRoute[] = [
   ...moneyRoutes,
+  ...publicApiRoutes,
+  ...cloudMcpRoutes,
   ...linkRoutes,
   ...speechRoutes,
   ...brainRoutes,
