@@ -20,6 +20,7 @@ export function describeMcpServer(transport: McpTransportMode): McpServerDescrip
 
 export {
   HOW_TO_USE_BLUEBOX,
+  MCP_SDK_TOOLS,
   MCP_TOOL_DEFINITIONS,
   type McpToolDefinition,
   type McpToolName,

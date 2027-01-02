@@ -1,9 +1,10 @@
 // spec/core/agents.md, "Story: Have my AI agent make calls for me / One small package for each agent, and the same words for all of them"
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { CALLS_NEED, CALL_PRICE, PLAN_IN_WORDS, Plans, WHERE_IT_STARTS } from "@bluebox/core";
-import { HOW_TO_USE_BLUEBOX, MCP_TOOL_DEFINITIONS } from "@bluebox/mcp";
+import { HOW_TO_USE_BLUEBOX, MCP_SDK_TOOLS, MCP_TOOL_DEFINITIONS } from "@bluebox/mcp";
 import { describe, expect, test } from "vitest";
 import { REPO_ROOT, withTmpDir } from "./harness.ts";
 
@@ -15,6 +16,15 @@ const PLUGIN = "plugins/bluebox";
 const text = (file: string) => fs.readFileSync(path.join(REPO_ROOT, file), "utf8");
 const json = <A>(file: string) => JSON.parse(text(file)) as A;
 const { version } = json<{ readonly version: string }>("package.json");
+
+const withHome = (run: (home: string, start: () => { readonly status: number | null; readonly stdout: string; readonly stderr: string }) => void) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-plugin-"));
+  try {
+    run(home, () => spawnSync(path.join(REPO_ROOT, PLUGIN, "scripts/start-bluebox.sh"), [], { env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8" }));
+  } finally {
+    fs.rmSync(home, { recursive: true });
+  }
+};
 
 describe("the packages for the agents", () => {
   test("all of them carry the same skill, the same version, and start the installed Bluebox under the name of their agent", () => {
@@ -30,7 +40,6 @@ describe("the packages for the agents", () => {
       expect(json(`${PLUGIN}/${manifest}`), manifest).toMatchObject({ name: "bluebox", version });
     }
     for (const [file, actor] of [
-      [".claude-plugin/plugin.json", "'Claude Code'"],
       [".codex-plugin/mcp.json", "Codex"],
       ["mcp_config.json", "Antigravity"],
       ["gemini-extension.json", "'Gemini CLI'"],
@@ -56,6 +65,25 @@ describe("the packages for the agents", () => {
     });
     expect(json(`${PLUGIN}/.codex-plugin/mcp.json`)).toMatchObject({
       mcpServers: { "bluebox-cloud": { type: "streamable-http", url: "https://app.blueboxphone.com/mcp/openai" } },
+    });
+  });
+
+  test("every tool has a short name of its own for the apps that show one, and says whether it only looks or takes something away", () => {
+    for (const { name, title, annotations } of MCP_SDK_TOOLS) expect([title, annotations], name).toEqual([expect.stringMatching(/^[A-Z].{5,}/), expect.objectContaining({ title, readOnlyHint: expect.any(Boolean) as boolean, destructiveHint: expect.any(Boolean) as boolean })]);
+    expect(new Set(MCP_SDK_TOOLS.map(({ title }) => title)).size).toBe(MCP_SDK_TOOLS.length);
+  });
+
+  test("Claude starts the installed Bluebox through a file of the plugin, and the folder has its own README", () => {
+    const claude = json<Servers>(`${PLUGIN}/.claude-plugin/plugin.json`).mcpServers.bluebox;
+    expect([claude.command, ...claude.args]).toEqual(["${CLAUDE_PLUGIN_ROOT}/scripts/start-bluebox.sh"]);
+    const readme = text(`${PLUGIN}/README.md`);
+    for (const words of [`The first call is free, at most ${String(Plans.freeCallSeconds / 60)} minutes`, PLAN_IN_WORDS, "https://app.blueboxphone.com/privacy"]) expect(readme).toContain(words);
+    withHome((home, start) => {
+      expect(start()).toMatchObject({ status: 1, stdout: "", stderr: expect.stringContaining("https://blueboxphone.com/get") as string });
+      const bin = path.join(home, ".local/bin");
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, "bluebox"), `#!/bin/sh\nprintf '%s|' "$@"\n`, { mode: 0o755 });
+      expect(start()).toMatchObject({ status: 0, stdout: "mcp|--stdio|--actor|Claude Code|" });
     });
   });
 
