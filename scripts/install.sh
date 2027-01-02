@@ -4,7 +4,7 @@ set -eu
 NODE_VERSION=26.13.0
 PNPM_VERSION=10.24.0
 UV_VERSION=0.12.3
-SOURCE=${BLUEBOX_SOURCE:-https://codeload.github.com/NubsCarson/bluebox/tar.gz/refs/heads/main}
+SOURCE=${BLUEBOX_SOURCE:-https://codeload.github.com/NubsCarson/bluebox/tar.gz/refs/tags/stable}
 HOME_DIR=${BLUEBOX_HOME:-$HOME/.local/share/bluebox}
 BIN_DIR=$HOME/.local/bin
 bridge=${BLUEBOX_BRIDGE:-${BLUEBOX_VOICES:-yes}}
