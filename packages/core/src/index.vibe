@@ -98,7 +98,6 @@ export {
   type VoicesView,
   type DemoAnswerView,
   type DemoView,
-  CLOUD_VOICE_CONSENT,
   type WalletLineKind,
   type WalletView,
   formatMicros,

@@ -56,7 +56,7 @@ export function Title({ fills = false, children }: { readonly fills?: boolean; r
     <h1
       tabIndex={-1}
       className={cn(
-        "text-3xl leading-[1.08] font-semibold tracking-tight text-balance break-words outline-none min-[22.5rem]:text-4xl sm:text-5xl",
+        "break-words outline-none",
         fills ? "[@media(height<34rem)]:truncate [@media(height<34rem)]:text-2xl" : null,
       )}
     >

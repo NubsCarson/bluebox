@@ -52,6 +52,7 @@ export class HomeStandIn {
   free: FreeCallNote | null = null;
   freeCall: FreeCallView | null = null;
   mayHangUp = false;
+  mayHear = "yes";
   mayHearAndSpeak = false;
   isWhole = true;
   isTooOld = false;
@@ -365,7 +366,7 @@ export class HomeStandIn {
   }
 
   #setUp(): Fields {
-    return { platform: "darwin", helperAppPath: "/Users/ann/Library/BlueboxHelper.app", helperAppExists: true, accessibilityTrusted: this.mayHangUp, blackHoleReady: this.mayHearAndSpeak, carrierSipReady: false, carrierStreamsReady: false, items: [{ id: "sound-bridge", status: this.isWhole ? "ready" : "optional" }] };
+    return { platform: "darwin", helperAppPath: "/Users/ann/Library/BlueboxHelper.app", helperAppExists: true, accessibilityTrusted: this.mayHangUp, blackHoleReady: this.mayHearAndSpeak, mayHear: this.mayHear, carrierSipReady: false, carrierStreamsReady: false, items: [{ id: "sound-bridge", status: this.isWhole ? "ready" : "optional" }] };
   }
 
   async #act(action: string, payload: Fields): Promise<Response | undefined> {
@@ -434,7 +435,8 @@ export class HomeStandIn {
         this.mayHearAndSpeak ||= this.#looks > 2;
         return Response.json(this.#setUp());
       case "POST /api/console/setup/open":
-        this.mayHangUp ||= this.playsAlong;
+        if (text(body, "pane") === "hearing") this.mayHear = "yes";
+        else this.mayHangUp ||= this.playsAlong;
         return Response.json({ opened: { ok: true, detail: "" }, report: this.#setUp() });
       case "GET /api/console/key":
         this.#keyLooks += this.playsAlong && this.isSigningIn ? 1 : 0;

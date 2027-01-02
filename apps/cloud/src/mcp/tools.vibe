@@ -399,7 +399,7 @@ effect function runPublicTool(asked: Asked, id: unknown, tool: McpToolDef, args:
   if (words === "") {
     return toolRefusal(id, 'Provide "words" with the business name to look up.', "BAD_REQUEST")
   }
-  const emergency = helpNeeded(words) ?? helpNeeded(place) ?? (says911(words) ? "Emergency" : undefined)
+  const emergency = helpNeeded(words) ?? helpNeeded(place) ?? (says911(words) || /\b933\b/.test(words) ? "Emergency" : undefined)
   if (emergency !== undefined) {
     return toolRefusal(
       id,
@@ -440,8 +440,8 @@ effect function runProtectedTool(
     if (standing === null) {
       return toolRefusal(id, "Unable to read account balance right now.", "PROVIDER_FAILED")
     }
-    const leftMicros = Math.max(0, left(standing.known.wallet))
     const callSummary = try getAccountCallSummary(env.DB, principal.accountId)
+    const leftMicros = Math.max(0, left(standing.known.wallet) - callSummary.reservedMicros)
     const leftUsdStr = formatUsd(leftMicros)
     const data = {
       left_micros: leftMicros,

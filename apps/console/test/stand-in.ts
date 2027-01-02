@@ -3,7 +3,6 @@ import {
   CLOUD_LIMITS,
   CLOUD_METERS,
   CLOUD_REFUSALS,
-  CLOUD_VOICE_CONSENT,
   CLOUD_WORDS_VERSION,
   Links,
   MAC_PROOF,
@@ -583,7 +582,7 @@ export class StandIn {
     return name.includes("/desk") && !this.signedIn.owner ? "NOT_FOUND" : undefined;
   }
 
-  micHears = `${CLOUD_VOICE_CONSENT} And now I keep talking.`;
+  micHears = "And now I keep talking.";
   copySays = "This is a stand-in. The real service answers in a copy of your voice.";
   demoSecondsLeft = 0;
 
@@ -592,7 +591,7 @@ export class StandIn {
     if (request.headers.get("x-bluebox") !== "1") return refusal(refuse("NOT_ALLOWED"));
     const sound = base64Encode(new Uint8Array(await wav(hum(1)).arrayBuffer()));
     if (pathname === "/api/cloud/demo") {
-      if (!Plans.mayStartDemo(this.micHears.includes(CLOUD_VOICE_CONSENT), 0, 0)) return refusal(refuse("NO_CONSENT"));
+      if (!Plans.mayStartDemo((await request.formData()).get("agreed") === "yes", 0, 0)) return refusal(refuse("NO_CONSENT"));
       this.demoSecondsLeft = Plans.demoSeconds;
       const made: DemoView = { id: "demo_1", said: "Hey, what's up? Does this sound alright?", sound, secondsLeft: this.demoSecondsLeft };
       return Response.json(made);

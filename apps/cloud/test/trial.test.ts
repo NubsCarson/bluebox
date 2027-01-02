@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
-import { CLOUD_VOICE_CONSENT, Plans, type DemoAnswerView, type DemoView } from "@bluebox/core";
+import { Plans, type DemoAnswerView, type DemoView } from "@bluebox/core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { tidyDemos } from "../src/voices/trial.vibe";
 import { run } from "./cloud.ts";
@@ -25,8 +25,9 @@ afterAll(async () => {
 
 const now = () => Math.floor(Date.now() / 1000);
 
-async function send(path: string, address: string, headers: Readonly<Record<string, string>> = { origin: cloud.address, "x-bluebox": "1" }) {
+async function send(path: string, address: string, headers: Readonly<Record<string, string>> = { origin: cloud.address, "x-bluebox": "1" }, agreed = true) {
   const form = new FormData();
+  if (agreed) form.set("agreed", "yes");
   form.set("file", new Blob([recording(2)]), "me.wav");
   const response = await fetch(`${cloud.address}${path}`, { method: "POST", headers: { ...headers, "cf-connecting-ip": address }, body: form });
   return { status: response.status, body: (await response.json()) as Partial<DemoView & DemoAnswerView> & { readonly error?: string } };
@@ -36,14 +37,14 @@ const riff = (sound: string | undefined) => Buffer.from(sound ?? "", "base64").s
 const held = async () => (await cloud.env.DB.prepare("SELECT COUNT(*) AS held FROM voice_demos").first<{ readonly held: number }>())?.held;
 
 describe("A visitor's trial copy", () => {
-  // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs a recorded yes, and there are only so many a day"
-  test("needs our own page and a recorded yes, speaks first, and stops at three a day for one visitor", async () => {
+  // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs their yes, and there are only so many a day"
+  test("needs our own page and the yes its button sends, speaks first, and stops at three a day for one visitor", async () => {
     speech.hear("Hello, this is my voice.");
     expect((await send("/api/cloud/demo", "198.51.100.1", {})).status).toBe(403);
-    expect((await send("/api/cloud/demo", "198.51.100.1")).body.error).toBe("NO_CONSENT");
+    expect((await send("/api/cloud/demo", "198.51.100.1", undefined, false)).body.error).toBe("NO_CONSENT");
     expect(speech.voices.size).toBe(0);
 
-    speech.hear(`${CLOUD_VOICE_CONSENT} And I keep talking.`);
+    speech.hear("And I keep talking.");
     const made = await send("/api/cloud/demo", "198.51.100.1");
     expect([made.status, made.body.secondsLeft, made.body.said, riff(made.body.sound)]).toEqual([200, Plans.demoSeconds, "Hey, what's up? Does this sound alright?", "RIFF"]);
     expect(speech.voices.size).toBe(1);
@@ -60,7 +61,6 @@ describe("A visitor's trial copy", () => {
 
   // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted"
   test("answers in the visitor's voice, remembers the talk, and is deleted when its two minutes are over", async () => {
-    speech.hear(CLOUD_VOICE_CONSENT);
     const made = await send("/api/cloud/demo", "198.51.100.9");
     const id = made.body.id ?? "";
     const before = speech.voices.size;

@@ -146,9 +146,10 @@ export async function callCloud<K extends keyof CloudCalls>(name: K, sending: Se
   }
 }
 
-async function sendClip<T>(path: string, clip: Blob, good: (body: unknown) => body is T): Promise<Reply<T>> {
+async function sendClip<T>(path: string, clip: Blob, good: (body: unknown) => body is T, agreed = false): Promise<Reply<T>> {
   const form = new FormData();
   form.set("file", clip, "clip");
+  if (agreed) form.set("agreed", "yes");
   try {
     const response = await fetch(path, {
       method: "POST",
@@ -169,7 +170,7 @@ async function sendClip<T>(path: string, clip: Blob, good: (body: unknown) => bo
 
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
 export function startDemo(clip: Blob): Promise<Reply<DemoView>> {
-  return sendClip("/api/cloud/demo", clip, isDemo);
+  return sendClip("/api/cloud/demo", clip, isDemo, true);
 }
 
 export function sayInDemo(id: string, clip: Blob): Promise<Reply<DemoAnswerView>> {

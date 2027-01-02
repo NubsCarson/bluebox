@@ -4,7 +4,7 @@ import { Panel } from "../components/shared.tsx";
 import type { PageProps } from "../pages.ts";
 import { callCloud } from "./client.ts";
 import { leaveTo } from "./leave.ts";
-import { LinkButton, Page, PageTitle, PressButton, Problem, SignInAgain, SignedIn } from "./parts.tsx";
+import { LinkButton, Moment, Page, PageTitle, PressButton, Problem, SignedIn, SignInAgain } from "./parts.tsx";
 import { useWork } from "./state.ts";
 
 interface OwnMac {
@@ -40,7 +40,7 @@ function Question({ mac, person, next }: { readonly mac: OwnMac; readonly person
       <Panel ariaLabel={undefined}>
         <PageTitle>Is this your Mac?</PageTitle>
         <p>Bluebox or your AI agent told you a word. Is it this one?</p>
-        <p className="text-4xl font-semibold tracking-widest">{macWord(mac.proof)}</p>
+        <p data-bbx="word">{macWord(mac.proof)}</p>
         <p>
           Say yes only if it is the same word. Nobody told you one? Then say no. This Mac then calls for you and can make and delete your voices. It is paid from{" "}
           <strong className="break-words">{person.email}</strong>.
@@ -65,12 +65,12 @@ export default function MacPage({ address }: PageProps) {
   const mac = readMac(address);
   const next = `${address.pathname}${address.search}`;
   return (
-    <Page>
+    <Page at="/mac">
       {mac === undefined ? (
-        <Panel>
+        <Moment>
           <PageTitle>Open this page from Bluebox</PageTitle>
           <p>On your Mac, open Bluebox and press the button there, or tell your AI agent to open the sign-in page again. Both bring you back here.</p>
-        </Panel>
+        </Moment>
       ) : (
         <SignedIn next={next}>{(person) => <Question mac={mac} person={person} next={next} />}</SignedIn>
       )}

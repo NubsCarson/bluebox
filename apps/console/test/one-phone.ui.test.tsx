@@ -75,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
+describe("The app pages look like one phone: sign-in, the line, the price and the wrong number", () => {
   test("ships polished OG/Twitter metadata, cobalt theme-color, and crisp PNG/SVG icons", () => {
     const consoleRoot = path.resolve(import.meta.dirname, "..");
     const html = fs.readFileSync(path.join(consoleRoot, "index.html"), "utf8");
@@ -97,7 +97,7 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
     }
   });
 
-  test("renders /sign-in on the blue stage with its heading, the corded phone, the terms gate, and 0 console errors", async () => {
+  test("sign-in asks one thing at a time: the email, the eight keys of the code, one yes", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     (window as unknown as AddressBar).happyDOM.setURL("https://app.blueboxphone.com/sign-in");
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -125,12 +125,12 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
     });
 
     await waitForView(() => {
-      expect(container.querySelector('[data-look="stage"]')).not.toBeNull();
-      expect(container.querySelector("h1")?.textContent?.trim()).toMatch(/^(?:Sign up or sign in|Sign in)$/);
+      expect(container.querySelector('[data-step="email"]')).not.toBeNull();
+      expect(container.querySelector("h1")?.textContent?.trim()).toBe("Sign in");
+      expect(container.textContent).toContain("Who's calling?");
       expect(container.textContent).not.toContain("We send you a code to type in.");
       expect(container.textContent).not.toContain("Both are drafts.");
-      expect(container.querySelector('[data-part="handset"]')).not.toBeNull();
-      expect(container.querySelector('[data-part="base"] img')).not.toBeNull();
+      expect(container.querySelectorAll('[data-ph="handset"] img')).toHaveLength(2);
     });
 
     const emailInput = container.querySelector<HTMLInputElement>("#email");
@@ -145,12 +145,17 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
 
     await waitForView(() => {
       expect(container.querySelector("#code")).not.toBeNull();
+      expect(container.querySelectorAll('[data-ph="code"] > i')).toHaveLength(8);
     });
 
     const codeInput = container.querySelector<HTMLInputElement>("#code");
     act(() => {
       if (codeInput !== null) setField(codeInput, "ABCD-2345");
     });
+    await waitForView(() => {
+      expect(container.querySelectorAll('[data-ph="code"] > i[data-full]')).toHaveLength(8);
+    });
+
     act(() => {
       const form = container.querySelector<HTMLFormElement>('form[aria-label="Enter the code"]');
       form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -158,6 +163,7 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
 
     await waitForView(() => {
       expect(container.textContent).toContain("One last thing");
+      expect(container.querySelector('[data-step="yes"]')).not.toBeNull();
     });
 
     act(() => {
@@ -173,7 +179,7 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
     container.remove();
   });
 
-  test("elevates /plans, /line, and unknown 404 routes into the unified Liquid Glass shell with 0 console errors", async () => {
+  test("the price, the line and a page that does not exist say what they are", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     (window as unknown as AddressBar).happyDOM.setURL("https://app.blueboxphone.com/plans");
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -208,7 +214,7 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
     });
 
     await waitForView(() => {
-      expect(container.querySelector("[data-liquid-auth]")).not.toBeNull();
+      expect(container.querySelector('[data-ph="stage"]')).not.toBeNull();
       expect(container.querySelector("h1")?.textContent?.trim()).toBe("Get in line");
       expect(container.textContent).toContain("No hold music while you wait.");
       expect(container.textContent).toContain("We keep your email address for this and nothing else.");
@@ -220,12 +226,12 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
     });
 
     await waitForView(() => {
-      expect(container.querySelector("[data-liquid-auth]")).not.toBeNull();
+      expect(container.querySelector('[data-ph="stage"]')).not.toBeNull();
       expect(container.textContent).toContain("404");
       expect(container.querySelector("h1")?.textContent?.trim()).toBe("Wrong number.");
       expect(container.textContent).toContain("Nobody picked up at this address.");
       expect(container.querySelector('main a[href="/"]')?.textContent?.trim()).toBe("Back to Bluebox");
-      expect(container.querySelector('main a[href="/sign-in"]')?.textContent?.trim()).toBe("Sign in");
+      expect(container.querySelector('header a[href="/sign-in"]')?.textContent?.trim()).toBe("Sign in");
     });
 
     const realErrors = consoleError.mock.calls.filter(([first]) => typeof first !== "string" || !first.includes("not wrapped in act"));

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Panel } from "../components/shared.tsx";
 import { callCloud } from "./client.ts";
 import { fieldText } from "./forms.ts";
-import { AmountForm, AskForm, AskTwice, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
+import { AmountForm, AskForm, AskTwice, Loaded, Page, PageTitle, PressButton, Problem, Side, SignedIn } from "./parts.tsx";
 import { desk, showDesk, useWork } from "./state.ts";
 import { counted, dollars, momentWords } from "./words.ts";
 
@@ -398,7 +398,7 @@ function AttentionWindow({ view }: { readonly view: DeskView }) {
 
 export default function DeskPage() {
   return (
-    <Page>
+    <Page at="/desk">
       <SignedIn next="/desk">
         {() => (
           <Loaded from={desk} next="/desk">
@@ -408,7 +408,9 @@ export default function DeskPage() {
                 data-story='spec/cloud/desk.md, "Story: Stop everything with one switch"'
                 className="flex flex-col gap-6"
               >
-                <PageTitle>Owner page</PageTitle>
+                <Side>
+                  <PageTitle>Owner page</PageTitle>
+                </Side>
                 <SwitchesWindow view={view} />
                 <AttentionWindow view={view} />
                 <LineWindow line={view.line} />

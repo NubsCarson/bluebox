@@ -56,13 +56,12 @@ function Check() {
 
 function PlanCard({ action }: { readonly action: ReactNode }) {
   return (
-    <div data-bbx="plan-card" className="flex flex-col gap-5 rounded-xl border border-primary bg-card p-[min(1.25rem,6.25vw)] shadow-sm sm:p-7">
+    <div data-bbx="plan-card" data-room="cream" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-semibold">{ITEM_NAMES.Bluebox}</h2>
-        <span data-bbx="pill-tag">Everything included</span>
+        <h2>{ITEM_NAMES.Bluebox}</h2>
       </div>
       <p>
-        <span className="text-5xl font-semibold tracking-tight">{dollars(Plans.creditMicros("Bluebox"))}</span> <span className="text-muted-foreground">a month</span>
+        <span data-bbx="price">{dollars(Plans.creditMicros("Bluebox"))}</span> a month
       </p>
       <ul className="flex flex-1 flex-col gap-2">
         {[...whatYouGet("Bluebox"), "Everything Bluebox can do", "What you don't use stays yours"].map((line) => (
@@ -211,22 +210,21 @@ function GetThePlan({ here, who }: { readonly here: Surroundings; readonly who: 
 function Offer({ here, who, part }: { readonly here: Surroundings; readonly who: Customer; readonly part: string }) {
   return (
     <>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <PageTitle>{who.hasPlan ? "Your plan and more" : who.hasOwnVoice ? "Keep your voice" : "One price"}</PageTitle>
-        <Lead>
-          {who.hasPlan
-            ? "You have everything. Add more whenever you need it, and cancel any time in your account."
-            : who.hasOwnVoice
-              ? "Call and type as much as your minutes allow. Cancel any time."
-              : "Everything is in it. Ready voices speak from the first minute, and you can copy your own and hear it once before you pay. Cancel any time."}
-        </Lead>
-        {who.hasPlan ? null : <FirstCall here={here} whatIsUsed={who.whatIsUsed} />}
-        <CallsNeed />
-        <WhereYouAre here={here} />
-        {here.place === "HostedService" && who.known && !who.signedIn && !takesNewPeople(here) ? <GetInLine /> : null}
-      </div>
-
-      <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
+      <div data-bbx="offer" className="flex flex-col gap-10">
+        <div className="flex max-w-2xl flex-col gap-4">
+          <PageTitle>{who.hasPlan ? "Your plan and more" : who.hasOwnVoice ? "Keep your voice" : "One price"}</PageTitle>
+          <Lead>
+            {who.hasPlan
+              ? "You have everything. Add more whenever you need it, and cancel any time in your account."
+              : who.hasOwnVoice
+                ? "Call and type as much as your minutes allow. Cancel any time."
+                : "Everything is in it. Ready voices speak from the first minute, and you can copy your own and hear it once before you pay. Cancel any time."}
+          </Lead>
+          {who.hasPlan ? null : <FirstCall here={here} whatIsUsed={who.whatIsUsed} />}
+          <CallsNeed />
+          <WhereYouAre here={here} />
+          {here.place === "HostedService" && who.known && !who.signedIn && !takesNewPeople(here) ? <GetInLine /> : null}
+        </div>
         <section aria-label="The plan" data-story='spec/core/plans.md, "Story: See what hosting costs"'>
           <PlanCard action={<GetThePlan here={here} who={who} />} />
         </section>
@@ -243,7 +241,7 @@ function Offer({ here, who, part }: { readonly here: Surroundings; readonly who:
           ) : null}
           <ul className="flex flex-col gap-3">
             {TOP_UPS.map((item) => (
-              <li key={item} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted p-3 sm:p-4">
+              <li key={item} className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
                 <p className="text-lg">
                   <span className="font-semibold">{priceOf(item)}</span> for {aboutCallMinutes(Plans.creditMicros(item))}
                 </p>
@@ -276,9 +274,9 @@ export default function PlansPage({ address }: PageProps) {
       <section
         aria-label="Questions"
         data-story='spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"'
-        className="mx-auto w-full max-w-2xl"
+        className="w-full"
       >
-        <h2 className="mb-4 text-2xl font-semibold tracking-tight">Good to know</h2>
+        <h2 className="mb-4">Good to know</h2>
         <div data-bbx="faq-list">
           {[...(isFirstCallFree(here.offer) ? ABOUT_THE_FREE_CALL : []), ...QUESTIONS].map(({ ask, answer }) => (
             <Question key={ask} ask={ask}>

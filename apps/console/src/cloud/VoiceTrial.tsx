@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
-import { CLOUD_VOICE_CONSENT, type DemoAnswerView } from "@bluebox/core";
+import type { DemoAnswerView } from "@bluebox/core";
 import { Button } from "@repo/ui";
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import { sayInDemo, startDemo } from "./client.ts";
@@ -71,8 +71,7 @@ export function VoiceTrial({ signUp }: { readonly signUp: ReactNode }) {
       {trial === null ? (
         <>
           <Loud>Clone your voice.</Loud>
-          <Note>Read this aloud. Then keep talking for ten seconds. Anything works. Then you call yourself.</Note>
-          <p className="text-3xl leading-tight font-bold text-balance sm:text-4xl">“{CLOUD_VOICE_CONSENT}”</p>
+          <Note>Keep talking for ten seconds. Anything works. Then you call yourself.</Note>
         </>
       ) : (
         <>

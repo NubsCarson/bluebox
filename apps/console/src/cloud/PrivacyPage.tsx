@@ -116,14 +116,18 @@ export default function PrivacyPage() {
       <ul>
         <li>
           <strong>Cloudflare</strong> runs the website, stores the list above, sends the sign-in emails, and turns sound into words when we check that you read the
-          sentence. In a call it does that only when Cartesia cannot.
+          sentence. In a call it does that only when Cartesia cannot. Then it gets the sound of the other side and the name that Bluebox
+          calls for.
         </li>
         <li>
           <strong>Cartesia</strong> makes the copy of your voice from your recording, keeps the copy, and speaks with it. In a call it also turns what the other side
-          says into words. It gets your recording, the text that is to be spoken, and the sound of the other side.
+          says into words. It gets your recording, the text that is to be spoken, and the sound of the other side. It also gets the name that Bluebox calls for,
+          which is usually yours, so that it spells that name right.
         </li>
         <li>
-          <strong>Cerebras or Cloudflare</strong> writes the answers in a call. It gets what you want from the call and the words said so far.
+          <strong>Cerebras or Cloudflare</strong> writes the answers in a call. It gets what you want from the call, the name that Bluebox calls for, and the words
+          said so far. If you called the same number in the last six months, it also gets one sentence about what came out of that call, and the day. That sentence
+          is kept on your computer, and it is gone when you delete the call there.
         </li>
         <li>
           <strong>Stripe</strong> takes payments. It keeps your card, your invoices and the address you give it. We never see your card number.

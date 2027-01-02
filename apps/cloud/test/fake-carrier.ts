@@ -32,9 +32,18 @@ export interface FakeCarrierServer extends StandIn {
   readonly hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[];
   readonly dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[];
   readonly verificationCodes: SentVerificationCode[];
-  readonly provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[];
+  readonly provisioned: {
+    readonly carrier: "telnyx" | "twilio";
+    readonly e164: string;
+    readonly carrierNumberId: string;
+    readonly voiceUrl?: string;
+    readonly voiceMethod?: string;
+  }[];
   readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
+  readonly allowTwilioCallerId: (e164: string) => void;
   readonly failNextPlaceCall: (count?: number) => void;
+  readonly failNextProvision: (count?: number) => void;
+  readonly failNextRelease: (count?: number) => void;
   readonly signTelnyx: (rawBody: string, timestamp: number) => Readonly<Record<string, string>>;
   readonly signTwilio: (fullUrl: string, params: URLSearchParams) => string;
   readonly envVars: () => Readonly<Record<string, string>>;
@@ -57,11 +66,20 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   const hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[] = [];
   const dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[] = [];
   const verificationCodes: SentVerificationCode[] = [];
-  const provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[] = [];
+  const provisioned: {
+    readonly carrier: "telnyx" | "twilio";
+    readonly e164: string;
+    readonly carrierNumberId: string;
+    readonly voiceUrl?: string;
+    readonly voiceMethod?: string;
+  }[] = [];
   const released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[] = [];
+  const twilioVerifiedCallerIds = new Set<string>([TWILIO_FROM]);
   let seq = 0;
   let numSeq = 2000;
   let failPlaceRemaining = 0;
+  let failProvisionRemaining = 0;
+  let failReleaseRemaining = 0;
 
   const handleTelnyx = (heard: Heard): Said => {
     if (heard.bearer !== TELNYX_KEY) return { status: 401, body: JSON.stringify({ errors: [{ code: "10009" }] }) };
@@ -133,6 +151,10 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     }
 
     if (heard.method === "POST" && pathname === "/v2/number_orders") {
+      if (failProvisionRemaining > 0) {
+        failProvisionRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ errors: [{ code: "50301", detail: "simulated number order outage" }] }) };
+      }
       const payload = JSON.parse(raw) as { readonly phone_numbers?: readonly { readonly phone_number?: string }[] };
       const e164 = payload.phone_numbers?.[0]?.phone_number ?? "";
       const carrierNumberId = `tnx-num-${String((seq += 1))}`;
@@ -142,6 +164,10 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
 
     const delNum = /^\/v2\/phone_numbers\/([^/]+)$/.exec(pathname);
     if (heard.method === "DELETE" && delNum?.[1]) {
+      if (failReleaseRemaining > 0) {
+        failReleaseRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ errors: [{ code: "50302", detail: "simulated number release outage" }] }) };
+      }
       released.push({ carrier: "telnyx", carrierNumberId: decodeURIComponent(delNum[1]) });
       return { status: 204, body: "" };
     }
@@ -173,6 +199,14 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
       if (failPlaceRemaining > 0) {
         failPlaceRemaining -= 1;
         return { status: 503, body: JSON.stringify({ message: "simulated twilio outage" }) };
+      }
+      const from = form.get("From") ?? "";
+      const ownedTwilio = provisioned.some((p) => p.carrier === "twilio" && p.e164 === from);
+      if (!ownedTwilio && !twilioVerifiedCallerIds.has(from)) {
+        return {
+          status: 400,
+          body: JSON.stringify({ code: 21210, message: "The source phone number provided is not yet verified for your account." }),
+        };
       }
       const sid = `CA${String((seq += 1)).padStart(16, "0")}`;
       const streamMatch = /url="([^"]+)"/.exec(twiml);
@@ -221,16 +255,34 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
       return { body: JSON.stringify({ available_phone_numbers: [{ phone_number: e164 }] }) };
     }
 
+    if (heard.method === "GET" && rest === "OutgoingCallerIds.json") {
+      const requested = new URL(heard.path, "http://127.0.0.1").searchParams.get("PhoneNumber");
+      const matches = [...twilioVerifiedCallerIds]
+        .filter((num) => requested === null || num === requested)
+        .map((num, idx) => ({ sid: `PNVER${String(idx + 1).padStart(12, "0")}`, phone_number: num }));
+      return { body: JSON.stringify({ outgoing_caller_ids: matches }) };
+    }
+
     if (heard.method === "POST" && rest === "IncomingPhoneNumbers.json") {
       const form = new URLSearchParams(raw);
       const e164 = form.get("PhoneNumber") ?? "";
       const sid = `PN${String((seq += 1)).padStart(16, "0")}`;
-      provisioned.push({ carrier: "twilio", e164, carrierNumberId: sid });
+      provisioned.push({
+        carrier: "twilio",
+        e164,
+        carrierNumberId: sid,
+        ...(form.has("VoiceUrl") ? { voiceUrl: form.get("VoiceUrl") ?? "" } : {}),
+        ...(form.has("VoiceMethod") ? { voiceMethod: form.get("VoiceMethod") ?? "" } : {}),
+      });
       return { body: JSON.stringify({ sid, phone_number: e164 }) };
     }
 
     const delNum = /^IncomingPhoneNumbers\/([^/]+)\.json$/.exec(rest);
     if (heard.method === "DELETE" && delNum?.[1]) {
+      if (failReleaseRemaining > 0) {
+        failReleaseRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ message: "simulated twilio release outage" }) };
+      }
       released.push({ carrier: "twilio", carrierNumberId: decodeURIComponent(delNum[1]) });
       return { status: 204, body: "" };
     }
@@ -253,8 +305,17 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     verificationCodes,
     provisioned,
     released,
+    allowTwilioCallerId: (e164: string) => {
+      twilioVerifiedCallerIds.add(e164);
+    },
     failNextPlaceCall: (count = 1) => {
       failPlaceRemaining = count;
+    },
+    failNextProvision: (count = 1) => {
+      failProvisionRemaining = count;
+    },
+    failNextRelease: (count = 1) => {
+      failReleaseRemaining = count;
     },
     signTelnyx: (rawBody: string, timestamp: number) => {
       const sig = crypto.sign(null, Buffer.from(`${String(timestamp)}|${rawBody}`, "utf8"), privateKey).toString("base64");

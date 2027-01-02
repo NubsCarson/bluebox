@@ -1,11 +1,29 @@
 // spec/cloud/never.md, "Story: Be left alone by every Bluebox"; spec/cloud/money.md, "Story: Pay first, then use"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
+import { mayBeOffered } from "../../gen/cloud__find.ts"
+import { dayLimitOn, dayTotalOn, left } from "../../gen/cloud__money.ts"
+import { mailWorks, sendMail } from "../access/mail.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { workingWallet } from "../money/gate.vibe"
-import { carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
+import { readDesk, readPlan, workingWallet } from "../money/gate.vibe"
+import {
+  DAY_SECONDS,
+  dayOf,
+  finishCloudCharge,
+  holdCloudCharge,
+  prepareCloudChargeStatements,
+  readKnownWallet,
+  releaseCloudCharge,
+} from "../money/wallet.vibe"
+import {
+  TELNYX_MONTHLY_NUMBER_CENTS,
+  TWILIO_MONTHLY_NUMBER_CENTS,
+  carrierByKind,
+  selectCarrier,
+  type CarrierKind,
+} from "./carrier.vibe"
 import { newCallId, newVerificationCode, sameText } from "./outside.ts"
 
 const ABROAD_AREAS: readonly string[] = [
@@ -22,7 +40,56 @@ const PREMIUM_EXCHANGES: readonly string[] = ["976"]
 const VERIFICATION_TTL_SECONDS = 600
 const VERIFICATION_MAX_TRIES = 5
 const MAX_VERIFICATIONS_PER_HOUR = 5
-const MAX_DEDICATED_PER_ACCOUNT = 5
+export const MAX_DEDICATED_PER_ACCOUNT = 2
+export const DEDICATED_NUMBER_PRICE_MICROS = 1_000_000
+export const NUMBER_BILL_CYCLE_SECONDS = 30 * DAY_SECONDS
+export const NUMBER_GRACE_SECONDS = 7 * DAY_SECONDS
+export const GLOBAL_SMS_OTP_PER_DAY = 100
+export const SMS_OTP_PER_PHONE_HOUR = 3
+export const SMS_OTP_PER_PHONE_DAY = 5
+
+export function dedicatedNumberPriceMicros(carrier: CarrierKind, monthlyCents?: number): number {
+  const cents =
+    monthlyCents !== undefined && monthlyCents > 0
+      ? monthlyCents
+      : carrier === "twilio"
+        ? TWILIO_MONTHLY_NUMBER_CENTS
+        : TELNYX_MONTHLY_NUMBER_CENTS
+  return Math.max(DEDICATED_NUMBER_PRICE_MICROS, cents * 10_000)
+}
+
+effect function consumeOtpBucket(
+  db: D1Database,
+  scope: string,
+  key: string,
+  windowSizeSeconds: number,
+  now: number,
+  limit: number,
+): boolean!! {
+  const win = Math.floor(now / windowSizeSeconds) * windowSizeSeconds
+  const updated = try one(
+    db,
+    `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES (?, ?, ?, 1)
+     ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
+    scope,
+    sha256Hex(key),
+    win,
+    limit,
+  )
+  return updated !== null
+}
+
+export effect function enforceGlobalAndPhoneSmsOtpCaps(db: D1Database, e164: string, now: number): void!Refused {
+  if (!(try consumeOtpBucket(db, "sms-otp-phone-hour", e164, 3_600, now, SMS_OTP_PER_PHONE_HOUR))) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many codes sent to this number. Wait an hour and try again." })
+  }
+  if (!(try consumeOtpBucket(db, "sms-otp-phone-day", e164, DAY_SECONDS, now, SMS_OTP_PER_PHONE_DAY))) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Daily SMS code limit reached for this number. Try again tomorrow." })
+  }
+  if (!(try consumeOtpBucket(db, "global-sms-otp-day", "everybody", DAY_SECONDS, now, GLOBAL_SMS_OTP_PER_DAY))) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Daily verification SMS limit reached for the service. Try again tomorrow." })
+  }
+}
 
 export type NumberKind = "OrdinaryNumber" | "EmergencyNumber" | "PremiumNumber" | "AbroadNumber" | "NotANumber"
 
@@ -41,7 +108,7 @@ export interface AccountPhoneNumber {
   readonly carrier: CarrierKind
   readonly carrierNumberId: string | null
   readonly monthlyCents: number
-  readonly status: "pending" | "active" | "released"
+  readonly status: "pending" | "active" | "releasing" | "released"
   readonly inboundEnabled: boolean
   readonly outboundEnabled: boolean
   readonly isDefault: boolean
@@ -63,11 +130,12 @@ interface PhoneNumberRow {
   readonly isDefault: number
   readonly verifiedAt: number | null
   readonly createdAt: number
+  readonly releaseRequestedAt: number | null
 }
 
 const NUMBER_COLUMNS = `id, account_id AS accountId, e164, kind, carrier, carrier_number_id AS carrierNumberId,
   monthly_cents AS monthlyCents, status, inbound_enabled AS inboundEnabled, outbound_enabled AS outboundEnabled,
-  is_default AS isDefault, verified_at AS verifiedAt, created_at AS createdAt`
+  is_default AS isDefault, verified_at AS verifiedAt, created_at AS createdAt, release_requested_at AS releaseRequestedAt`
 
 function mapNumber(row: PhoneNumberRow): AccountPhoneNumber {
   return {
@@ -78,7 +146,7 @@ function mapNumber(row: PhoneNumberRow): AccountPhoneNumber {
     carrier: row.carrier,
     carrierNumberId: row.carrierNumberId,
     monthlyCents: row.monthlyCents,
-    status: row.status,
+    status: row.status === "pending" && row.releaseRequestedAt !== null ? "releasing" : row.status,
     inboundEnabled: row.inboundEnabled === 1,
     outboundEnabled: row.outboundEnabled === 1,
     isDefault: row.isDefault === 1,
@@ -94,7 +162,7 @@ export function readNumber(raw: string): DialedNumber {
     return { kind: "NotANumber", number: "" }
   }
   const plain = digits.replace(/^\+/, "")
-  if (/^(?:[2-9]11|988)$/.test(plain)) {
+  if (/^(?:[2-9]11|933|988|112|999|000|110|118|119)$/.test(plain)) {
     return { kind: "EmergencyNumber", number: plain }
   }
   if (digits.startsWith("+") && !plain.startsWith("1")) {
@@ -108,7 +176,10 @@ export function readNumber(raw: string): DialedNumber {
   if (PREMIUM_AREAS.includes(area) || PREMIUM_EXCHANGES.includes(exchange)) {
     return { kind: "PremiumNumber", number }
   }
-  return { kind: ABROAD_AREAS.includes(area) ? "AbroadNumber" : "OrdinaryNumber", number }
+  if (ABROAD_AREAS.includes(area) || !mayBeOffered(Number(area), Number(exchange), false)) {
+    return { kind: "AbroadNumber", number }
+  }
+  return { kind: "OrdinaryNumber", number }
 }
 
 export function mayDialNumber(dialed: DialedNumber): boolean {
@@ -151,34 +222,47 @@ export effect function resolveOutboundCallerId(
   env: Env,
   accountId: string,
   requestedFrom?: string,
-): { readonly e164: string; readonly carrier: CarrierKind }!Refused {
+  preferredCarrier?: CarrierKind,
+): { readonly e164: string; readonly carrier: CarrierKind; readonly kind: PhoneNumberKind }!Refused {
   const active = try listAccountNumbers(env.DB, accountId)
   const usable = active.filter((item) => item.outboundEnabled)
   if (requestedFrom !== undefined && requestedFrom.trim() !== "") {
     const dialed = readNumber(requestedFrom)
     if (!mayDialNumber(dialed)) {
-      throw new Refused({ code: "BAD_REQUEST", why: "That caller ID is not a valid US or Canada number." })
+      throw new Refused({ code: "BAD_REQUEST", why: "That caller ID is not a valid US phone number." })
     }
     const owned = usable.find((item) => item.e164 === dialed.number)
     if (owned === undefined) {
       throw new Refused({ code: "NOT_ALLOWED", why: "Verify this caller ID or provision it before using it on outbound calls." })
     }
-    return { e164: owned.e164, carrier: owned.carrier }
+    return { e164: owned.e164, carrier: owned.carrier, kind: owned.kind }
+  }
+  const preferredDedicated =
+    preferredCarrier !== undefined
+      ? usable.find((item) => item.kind === "dedicated_bluebox" && item.carrier === preferredCarrier)
+      : undefined
+  if (preferredDedicated !== undefined) {
+    return { e164: preferredDedicated.e164, carrier: preferredDedicated.carrier, kind: preferredDedicated.kind }
   }
   const dedicated = usable.find((item) => item.kind === "dedicated_bluebox")
   if (dedicated !== undefined) {
-    return { e164: dedicated.e164, carrier: dedicated.carrier }
+    return { e164: dedicated.e164, carrier: dedicated.carrier, kind: dedicated.kind }
+  }
+  const preferredVerified =
+    preferredCarrier !== undefined
+      ? usable.find((item) => item.kind === "verified_caller_id" && item.carrier === preferredCarrier)
+      : undefined
+  if (preferredVerified !== undefined) {
+    return { e164: preferredVerified.e164, carrier: preferredVerified.carrier, kind: preferredVerified.kind }
   }
   const verified = usable.find((item) => item.kind === "verified_caller_id")
   if (verified !== undefined) {
-    return { e164: verified.e164, carrier: verified.carrier }
+    return { e164: verified.e164, carrier: verified.carrier, kind: verified.kind }
   }
-  const fallbackCarrier = selectCarrier(env)
-  const fallbackFrom = fallbackCarrier?.defaultFromNumber(env) ?? ""
-  if (fallbackCarrier !== undefined && fallbackFrom !== "") {
-    return { e164: fallbackFrom, carrier: fallbackCarrier.kind }
-  }
-  throw new Refused({ code: "BAD_REQUEST", why: "Verify your caller ID or add a dedicated Bluebox number first." })
+  throw new Refused({
+    code: "CALLER_ID_REQUIRED",
+    why: "Add a Bluebox number or verify your own phone number before placing calls.",
+  })
 }
 
 export effect function startCallerIdVerification(
@@ -191,7 +275,7 @@ export effect function startCallerIdVerification(
   try workingWallet(env.DB, accountId)
   const dialed = readNumber(rawNumber)
   if (!mayDialNumber(dialed)) {
-    throw new Refused({ code: "BAD_REQUEST", why: "Only ordinary US and Canada numbers can be verified as a caller ID." })
+    throw new Refused({ code: "BAD_REQUEST", why: "Only ordinary US phone numbers can be verified as a caller ID." })
   }
   const carrier = selectCarrier(env)
   if (carrier === undefined) {
@@ -206,6 +290,7 @@ export effect function startCallerIdVerification(
   if ((recent?.total ?? 0) >= MAX_VERIFICATIONS_PER_HOUR) {
     throw new Refused({ code: "TOO_OFTEN", why: "Too many caller ID verification codes requested in the last hour." })
   }
+  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now)
   const verificationId = `ver_${newCallId()}`
   const code = newVerificationCode()
   const codeHash = sha256Hex(`${verificationId}:${code}`)
@@ -307,7 +392,18 @@ export effect function provisionDedicatedNumber(
   options: { readonly carrier?: CarrierKind; readonly areaCode?: string },
   now: number,
 ): AccountPhoneNumber!Refused {
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (!desk.callsOpen) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
   try workingWallet(env.DB, accountId)
+  const plan = try readPlan(env.DB, accountId, now)
+  if (!plan.open) {
+    throw new Refused({ code: "NO_PLAN", why: "An active Bluebox plan is required before adding a dedicated phone number." })
+  }
   const carrier = selectCarrier(env, options.carrier)
   if (carrier === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
@@ -320,29 +416,45 @@ export effect function provisionDedicatedNumber(
   if ((owned?.total ?? 0) >= MAX_DEDICATED_PER_ACCOUNT) {
     throw new Refused({ code: "TOO_OFTEN", why: "You reached the limit of dedicated Bluebox numbers on this account." })
   }
-  const provisioned = try carrier.provisionDedicatedNumber(env, options.areaCode)
   const numberId = `num_${newCallId()}`
-  try together(env.DB, [
-    sql(
-      env.DB,
-      `INSERT INTO cloud_phone_numbers
-         (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
-       VALUES (?, ?, ?, 'dedicated_bluebox', ?, ?, ?, 'active', 1, 1, 1, ?, ?)`,
-      numberId,
-      accountId,
-      provisioned.e164,
-      carrier.kind,
-      provisioned.carrierNumberId,
-      provisioned.monthlyCents,
-      now,
-      now,
-    ),
-  ])
-  const saved = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
-  if (saved === null) {
-    throw new Refused({ code: "PROVIDER_FAILED" })
-  }
-  return mapNumber(saved)
+  const priceMicros = dedicatedNumberPriceMicros(carrier.kind)
+  const held = try holdCloudCharge(env.DB, accountId, priceMicros, `cloud_number:new:${numberId}`, now)
+  const provisioned =
+    carrier.provisionDedicatedNumber(env, options.areaCode) catch effect (refused) => {
+      try releaseCloudCharge(env.DB, held, now)
+      throw refused
+    }
+  const saved =
+    (effect {
+      try together(env.DB, [
+        sql(
+          env.DB,
+          `INSERT INTO cloud_phone_numbers
+             (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at, next_bill_at, grace_until, warned_at)
+           VALUES (?, ?, ?, 'dedicated_bluebox', ?, ?, ?, 'active', 1, 1, 1, ?, ?, ?, NULL, NULL)`,
+          numberId,
+          accountId,
+          provisioned.e164,
+          carrier.kind,
+          provisioned.carrierNumberId,
+          provisioned.monthlyCents,
+          now,
+          now,
+          now + NUMBER_BILL_CYCLE_SECONDS,
+        ),
+      ])
+      const row = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
+      if (row === null) {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      try finishCloudCharge(env.DB, held, priceMicros, now)
+      return mapNumber(row)
+    }) catch effect (refused) => {
+      carrier.releaseDedicatedNumber(env, provisioned.carrierNumberId) catch () => undefined
+      releaseCloudCharge(env.DB, held, now) catch () => undefined
+      throw refused
+    }
+  return saved
 }
 
 export effect function releaseAccountNumber(env: Env, accountId: string, numberId: string, now: number): void!Refused {
@@ -362,6 +474,241 @@ export effect function releaseAccountNumber(env: Env, accountId: string, numberI
     }
   }
   try together(env.DB, [
-    sql(env.DB, "UPDATE cloud_phone_numbers SET status = 'released', released_at = ?, is_default = 0 WHERE id = ?", now, numberId),
+    sql(
+      env.DB,
+      "UPDATE cloud_phone_numbers SET status = 'released', released_at = ?, is_default = 0, inbound_enabled = 0, outbound_enabled = 0 WHERE id = ?",
+      now,
+      numberId,
+    ),
   ])
+}
+
+effect function markNumberReleasing(db: D1Database, numberId: string, now: number): void!! {
+  try together(db, [
+    sql(
+      db,
+      `UPDATE cloud_phone_numbers
+       SET status = 'pending', release_requested_at = COALESCE(release_requested_at, ?),
+           is_default = 0, inbound_enabled = 0, outbound_enabled = 0
+       WHERE id = ? AND status <> 'released'`,
+      now,
+      numberId,
+    ),
+  ])
+}
+
+effect function markNumberReleased(db: D1Database, numberId: string, now: number): void!! {
+  try together(db, [
+    sql(
+      db,
+      `UPDATE cloud_phone_numbers
+       SET status = 'released', released_at = COALESCE(released_at, ?),
+           is_default = 0, inbound_enabled = 0, outbound_enabled = 0
+       WHERE id = ?`,
+      now,
+      numberId,
+    ),
+  ])
+}
+
+export effect function releaseAllAccountNumbers(env: Env, accountId: string, now: number): number!! {
+  const rows = try many<PhoneNumberRow>(
+    env.DB,
+    `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE account_id = ? AND status IN ('pending', 'active')`,
+    accountId,
+  )
+  let released = 0
+  for (const row of rows) {
+    if (row.kind !== "dedicated_bluebox" || row.carrierNumberId === null) {
+      try markNumberReleased(env.DB, row.id, now)
+      released += 1
+      continue
+    }
+    try markNumberReleasing(env.DB, row.id, now)
+    const carrier = carrierByKind(row.carrier)
+    const carrierOk = carrier.isConfigured(env)
+      ? (carrier.releaseDedicatedNumber(env, row.carrierNumberId) |> Effect.as(%, true)) catch () => false
+      : false
+    if (carrierOk) {
+      try markNumberReleased(env.DB, row.id, now)
+      released += 1
+    }
+  }
+  return released
+}
+
+interface DueNumberRow {
+  readonly id: string
+  readonly accountId: string
+  readonly e164: string
+  readonly carrier: CarrierKind
+  readonly carrierNumberId: string | null
+  readonly monthlyCents: number
+  readonly nextBillAt: number | null
+  readonly graceUntil: number | null
+  readonly warnedAt: number | null
+  readonly createdAt: number
+}
+
+effect function tryRenewDedicatedNumber(env: Env, row: DueNumberRow, now: number): boolean!! {
+  const plan = try readPlan(env.DB, row.accountId, now)
+  if (!plan.open) {
+    return false
+  }
+  const priceMicros = dedicatedNumberPriceMicros(row.carrier, row.monthlyCents)
+  const dueAt = row.nextBillAt ?? row.createdAt + NUMBER_BILL_CYCLE_SECONDS
+  const refId = `cloud_number:renew:${row.id}:${String(dueAt)}`
+  const nextDue = Math.max(now, dueAt) + NUMBER_BILL_CYCLE_SECONDS
+  const advanceStmt = sql(
+    env.DB,
+    `UPDATE cloud_phone_numbers
+     SET next_bill_at = ?, grace_until = NULL, warned_at = NULL
+     WHERE id = ? AND status = 'active' AND COALESCE(next_bill_at, created_at + ?) = ?`,
+    nextDue,
+    row.id,
+    NUMBER_BILL_CYCLE_SECONDS,
+    dueAt,
+  )
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const alreadyCharged = try one(
+      env.DB,
+      "SELECT 1 FROM wallet_lines WHERE account_id = ? AND project_id = ? AND kind = 'finish' LIMIT 1",
+      row.accountId,
+      refId,
+    )
+    if (alreadyCharged !== null) {
+      try together(env.DB, [advanceStmt])
+      return true
+    }
+    const known = try readKnownWallet(env.DB, row.accountId)
+    const effectiveDay = Math.max(dayOf(now), known.wallet.day)
+    const reserved = known.cloudReserved ?? 0
+    if (
+      known.wallet.stopped ||
+      known.wallet.frozen ||
+      known.wallet.payments.some((payment) => payment.disputed) ||
+      left(known.wallet) - reserved < priceMicros ||
+      dayTotalOn(known.wallet, effectiveDay) + reserved + priceMicros > dayLimitOn(known.wallet, effectiveDay)
+    ) {
+      return false
+    }
+    const walletStmts = try prepareCloudChargeStatements(env.DB, row.accountId, known, priceMicros, refId, now)
+    if (walletStmts.length === 0) {
+      return false
+    }
+    const outcome =
+      (tryPromise(() => env.DB.batch([...walletStmts, advanceStmt])) |> Effect.as(%, "saved" as const)) catch (failure) =>
+        String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const)
+    if (outcome === "saved") {
+      return true
+    }
+    if (outcome === "failed") {
+      return false
+    }
+  }
+  return false
+}
+
+effect function releaseDueNumber(env: Env, row: DueNumberRow, now: number): boolean!! {
+  if (row.carrierNumberId === null) {
+    try markNumberReleased(env.DB, row.id, now)
+    return true
+  }
+  try markNumberReleasing(env.DB, row.id, now)
+  const carrier = carrierByKind(row.carrier)
+  if (!carrier.isConfigured(env)) {
+    return false
+  }
+  const ok = (carrier.releaseDedicatedNumber(env, row.carrierNumberId) |> Effect.as(%, true)) catch () => false
+  if (!ok) {
+    return false
+  }
+  try markNumberReleased(env.DB, row.id, now)
+  return true
+}
+
+export effect function billAndReleaseDedicatedNumbers(
+  env: Env,
+  now: number,
+): { readonly renewed: number; readonly warned: number; readonly released: number }!! {
+  let renewed = 0
+  let warned = 0
+  let released = 0
+
+  const releasing = try many<DueNumberRow>(
+    env.DB,
+    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId, monthly_cents AS monthlyCents,
+       next_bill_at AS nextBillAt, grace_until AS graceUntil, warned_at AS warnedAt, created_at AS createdAt
+     FROM cloud_phone_numbers
+     WHERE kind = 'dedicated_bluebox' AND status = 'pending' AND release_requested_at IS NOT NULL
+     ORDER BY release_requested_at ASC
+     LIMIT 100`,
+  )
+  for (const row of releasing) {
+    if (try releaseDueNumber(env, row, now)) {
+      released += 1
+    }
+  }
+
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    return { renewed, warned, released }
+  }
+  const due = try many<DueNumberRow>(
+    env.DB,
+    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId, monthly_cents AS monthlyCents,
+       next_bill_at AS nextBillAt, grace_until AS graceUntil, warned_at AS warnedAt, created_at AS createdAt
+     FROM cloud_phone_numbers
+     WHERE kind = 'dedicated_bluebox' AND status = 'active'
+       AND COALESCE(next_bill_at, created_at + ?) <= ?
+     ORDER BY COALESCE(next_bill_at, created_at) ASC
+     LIMIT 100`,
+    NUMBER_BILL_CYCLE_SECONDS,
+    now,
+  )
+  for (const row of due) {
+    const account = try one<{ readonly email: string | null; readonly closedAt: number | null }>(
+      env.DB,
+      "SELECT email, closed_at AS closedAt FROM accounts WHERE id = ?",
+      row.accountId,
+    )
+    if (account === null || account.closedAt !== null) {
+      if (try releaseDueNumber(env, row, now)) {
+        released += 1
+      }
+      continue
+    }
+    if (try tryRenewDedicatedNumber(env, row, now)) {
+      renewed += 1
+      continue
+    }
+    if (row.graceUntil === null) {
+      const graceUntil = now + NUMBER_GRACE_SECONDS
+      const cents = Math.round(dedicatedNumberPriceMicros(row.carrier, row.monthlyCents) / 10_000)
+      const priceLabel = `${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`
+      try together(env.DB, [
+        sql(env.DB, "UPDATE cloud_phone_numbers SET grace_until = ?, warned_at = ? WHERE id = ? AND status = 'active'", graceUntil, now, row.id),
+      ])
+      if (typeof account.email === "string" && account.email !== "" && mailWorks(env)) {
+        try sendMail(env, {
+          to: account.email,
+          subject: "Your Bluebox phone number will be released in 7 days",
+          text: [
+            `We could not take $${priceLabel} to keep your Bluebox number (${row.e164}) active.`,
+            "",
+            `Renew your plan or add funds at ${env.CLOUD_PUBLIC_URL}/billing within 7 days to keep this number.`,
+            "If nothing is added in 7 days, Bluebox will release the number automatically so you are never charged again.",
+          ].join("\n"),
+        })
+      }
+      warned += 1
+      continue
+    }
+    if (now >= row.graceUntil) {
+      if (try releaseDueNumber(env, row, now)) {
+        released += 1
+      }
+    }
+  }
+  return { renewed, warned, released }
 }

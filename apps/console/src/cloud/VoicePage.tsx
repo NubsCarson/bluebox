@@ -12,7 +12,7 @@ import { forgetRecording, readFile, recording, startRecording, stopRecording, ty
 import { playSound, stopSound } from "../voice/speaker.ts";
 import { useStore } from "../voice/store.ts";
 import { callCloud, type Refusal, type Reply } from "./client.ts";
-import { AskTwice, HostedOnly, Lead, LinkButton, Loaded, NewTabLink, Page, PressButton, Problem, StepTitle, showFromTheTop } from "./parts.tsx";
+import { AskTwice, HostedOnly, Lead, LinkButton, Loaded, NewTabLink, Page, PressButton, Problem, showFromTheTop, Side, StepTitle } from "./parts.tsx";
 import { PatientWords, PlayButton } from "./PlayButton.tsx";
 import { SignInForm } from "./SignInForm.tsx";
 import { account, showAccount, useWork } from "./state.ts";
@@ -76,10 +76,12 @@ function clock(seconds: number): string {
 
 function Step({ number, children }: { readonly number: number; readonly children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3">
-      <p className="font-medium text-info">Step {number} of 3</p>
+    <Side>
+      <p data-bbx="count">
+        {number} <span>of 3</span>
+      </p>
       {children}
-    </div>
+    </Side>
   );
 }
 
@@ -524,11 +526,13 @@ function WithVoices({ view, making, setMaking }: { readonly view: VoicesView; re
   const again = () => setMaking({});
   return nextStep(true, true, view.maySpeak, false) === "TypeStep" ? (
     <>
-      <StepTitle>Your voice</StepTitle>
-      <Lead>Only you can use it.</Lead>
-      <LinkButton href="/create" strong size="lg">
-        Type something
-      </LinkButton>
+      <Side>
+        <StepTitle>Your voice</StepTitle>
+        <Lead>Only you can use it.</Lead>
+        <LinkButton href="/create" strong size="lg">
+          Type something
+        </LinkButton>
+      </Side>
       <MyVoice voice={voice} onAgain={again} />
     </>
   ) : (
@@ -558,8 +562,10 @@ function Steps({ offer }: { readonly offer: OfferView }) {
           </Step>
         ) : (
           <>
-            <StepTitle>We are not open for new people right now</StepTitle>
-            <Lead>Do you have an account already? Then sign in here.</Lead>
+            <Side>
+              <StepTitle>We are not open for new people right now</StepTitle>
+              <Lead>Do you have an account already? Then sign in here.</Lead>
+            </Side>
           </>
         )}
         <Panel ariaLabel="Sign in">

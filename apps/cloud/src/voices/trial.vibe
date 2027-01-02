@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
-import { CLOUD_VOICE_CONSENT, Plans, base64Encode, type DemoAnswerView, type DemoView } from "@bluebox/core"
+import { Plans, base64Encode, type DemoAnswerView, type DemoView } from "@bluebox/core"
 import { newId } from "../access/secrets.ts"
 import { countTry, hasRoom, visitor } from "../access/tries.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
@@ -34,7 +34,7 @@ effect function failed<A>(work: () => Promise<A>): A!Refused {
   }
 }
 
-effect function clipOf(request: Request, most: number): Uint8Array<ArrayBuffer>!Refused {
+effect function sentOf(request: Request, most: number): { readonly clip: Uint8Array<ArrayBuffer>; readonly agreed: boolean }!Refused {
   const body = try readBytes(request, most + FORM_EXTRA_BYTES)
   const form =
     tryPromise(() => readForm(body, request.headers.get("content-type") ?? "")) catch effect () => {
@@ -43,7 +43,7 @@ effect function clipOf(request: Request, most: number): Uint8Array<ArrayBuffer>!
   if (form.file === undefined || form.file.byteLength === 0 || form.file.byteLength > most) {
     throw new Refused({ code: form.file === undefined || form.file.byteLength === 0 ? "BAD_REQUEST" : "TOO_LARGE" })
   }
-  return new Uint8Array(form.file)
+  return { clip: new Uint8Array(form.file), agreed: form.fields.agreed === "yes" }
 }
 
 effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
@@ -52,10 +52,6 @@ effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
     throw new Refused({ code: "PROVIDER_FAILED" })
   }
   return heard.text.trim()
-}
-
-function plain(words: string): string {
-  return words.toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim()
 }
 
 effect function copyOf(env: Env, clip: Uint8Array<ArrayBuffer>, name: string): string!Refused {
@@ -71,7 +67,7 @@ effect function endDemo(env: Env, id: string, providerId: string): void!! {
   }
 }
 
-// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs a recorded yes, and there are only so many a day"
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs their yes, and there are only so many a day"
 effect function startDemo(asked: Asked): Response!Refused {
   const { env, now, request } = asked
   if (!cameFromOurPages(asked)) {
@@ -82,13 +78,13 @@ effect function startDemo(asked: Asked): Response!Refused {
     throw new Refused({ code: "NOT_OPEN" })
   }
   try countTry(asked, "try-visitor")
-  const clip = try clipOf(request, CLIP_BYTES)
-  if (!plain(try whatWasSaid(env, clip)).includes(plain(CLOUD_VOICE_CONSENT))) {
+  const { clip, agreed } = try sentOf(request, CLIP_BYTES)
+  if (!agreed) {
     throw new Refused({ code: "NO_CONSENT" })
   }
   const mine = try hasRoom(env.DB, "demo-visitor", visitor(asked), now)
   const ours = mine && (try hasRoom(env.DB, "demo-day", "everybody", now))
-  if (!Plans.mayStartDemo(true, mine ? 0 : Plans.demosPerVisitorEachDay, ours ? 0 : Plans.demosPerDay)) {
+  if (!Plans.mayStartDemo(agreed, mine ? 0 : Plans.demosPerVisitorEachDay, ours ? 0 : Plans.demosPerDay)) {
     throw new Refused({ code: "TOO_OFTEN", why: "That was the last try for today. Sign up to make a voice that stays, and call with it." })
   }
   const id = newId("demo")
@@ -113,7 +109,7 @@ effect function sayInDemo(asked: Asked): Response!Refused {
     }
     throw new Refused({ code: "DEMO_OVER" })
   }
-  const heard = try whatWasSaid(env, try clipOf(request, TURN_BYTES))
+  const heard = try whatWasSaid(env, (try sentOf(request, TURN_BYTES)).clip)
   if (heard === "") {
     throw new Refused({ code: "BAD_REQUEST", why: "We heard nothing. Press the button, say something, and press it again." })
   }

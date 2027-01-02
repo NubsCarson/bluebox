@@ -1401,7 +1401,7 @@ describe("Coming back", () => {
         ["/voice", "Where should we save your voice?"],
         ["/calls", "Calls from your own phone"],
         ["/developers", "For developers"],
-        ["/sign-in", "Sign up or sign in"],
+        ["/sign-in", "Sign in"],
         ["/terms", "Terms for the hosted service"],
         ["/privacy", "What we keep about you"],
         ["/voice", "Your voice"],
@@ -1750,7 +1750,10 @@ describe("On a person's own computer", () => {
     };
 
     open("/try-your-voice");
-    await expect.element(trial.getByText("I agree that Bluebox may copy my voice.", { exact: false })).toBeVisible();
+    await expect.element(trial.getByText("Keep talking for ten seconds. Anything works. Then you call yourself.", { exact: false })).toBeVisible();
+    expect(container?.textContent).not.toContain("Read this aloud");
+    expect(container?.textContent).not.toContain("I agree that Bluebox may copy my voice.");
+    expect(container?.textContent).not.toContain("Two minutes, free, no account.");
     expect(container?.querySelector('button[data-quint="mayStartDemo"]')?.getAttribute("data-story")).toBe(story);
     await looksRight();
     microphone.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
@@ -1758,12 +1761,8 @@ describe("On a person's own computer", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent("Bluebox cannot hear you. Allow the microphone, then press again.");
     expect(sent()).toEqual([]);
 
-    standIn.micHears = "Hello, this is me.";
-    await button("Record").click();
-    await button("Stop and copy my voice").click();
-    await expect.element(page.getByRole("alert")).toHaveTextContent('Say "I agree that Bluebox may copy my voice." in the recording, then send it again.');
     expect(standIn.demoSecondsLeft).toBe(0);
-    standIn.micHears = "I agree that Bluebox may copy my voice. And I keep talking.";
+    standIn.micHears = "Hello, this is me. And I keep talking.";
     await button("Record").click();
     await button("Stop and copy my voice").click();
     await expect.element(trial.getByText("Hey, what's up? Does this sound alright?", { exact: false })).toBeVisible();
@@ -1782,7 +1781,7 @@ describe("On a person's own computer", () => {
     await expect.element(trial.getByText("The trial copy of your voice is deleted.", { exact: false })).toBeVisible();
     await expect.element(trial.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", "/sign-in?next=/voice");
     expect(container?.querySelector('button[data-quint="mayAnswerInDemo"]')).toBeNull();
-    expect(sent()).toHaveLength(5);
+    expect(sent()).toHaveLength(4);
     await looksRight();
     tone.stop();
     await sound.close();

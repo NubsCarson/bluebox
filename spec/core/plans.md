@@ -177,9 +177,9 @@ pure def lawAPlanClosesAfterTheGrace(paidUntil: int, now: int): bool =
 
 > As a visitor who wonders whether a copy would really sound like me, I want to record my voice and talk with the copy for two minutes without an account, so that I can hear it before I sign up.
 
-### A visitor's copy needs a recorded yes, and there are only so many a day
+### A visitor's copy needs their yes, and there are only so many a day
 
-A visitor without an account can make one trial copy of their own voice from their own recording. A visitor has no account and no sentence of their own to read, so the recording counts as a yes only when the visitor says in it that Bluebox may copy the voice. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. A trial is offered only while speaking and copied voices are switched on.
+A visitor without an account can make one trial copy of their own voice from their own recording. The visitor says yes by pressing the button on Bluebox's own page that records and copies the voice; the page sends that yes with the recording, and a recording that arrives without it makes no copy. The visitor reads no sentence aloud. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. A trial is offered only while speaking and copied voices are switched on.
 
 ```quint
 pure val demosPerVisitorEachDay = 3
@@ -190,15 +190,15 @@ pure val visitorDemosTodayValues = Set(0, 2, 3)
 
 pure val demosTodayValues = Set(0, 199, 200)
 
-pure def mayStartDemo(consentRecorded: bool, visitorDemosToday: int, demosToday: int): bool =
-  consentRecorded and visitorDemosToday < demosPerVisitorEachDay and demosToday < demosPerDay
+pure def mayStartDemo(agreed: bool, visitorDemosToday: int, demosToday: int): bool =
+  agreed and visitorDemosToday < demosPerVisitorEachDay and demosToday < demosPerDay
 
 pure def lawNoTrialCopyWithoutAYes(visitorDemosToday: int, demosToday: int): bool =
   not(mayStartDemo(false, visitorDemosToday, demosToday))
 
-pure def lawTrialsStopAtTheLimits(consentRecorded: bool, visitorDemosToday: int, demosToday: int): bool =
+pure def lawTrialsStopAtTheLimits(agreed: bool, visitorDemosToday: int, demosToday: int): bool =
   (visitorDemosToday >= demosPerVisitorEachDay or demosToday >= demosPerDay)
-    implies not(mayStartDemo(consentRecorded, visitorDemosToday, demosToday))
+    implies not(mayStartDemo(agreed, visitorDemosToday, demosToday))
 ```
 
 ### A trial copy talks for two minutes, and is then deleted

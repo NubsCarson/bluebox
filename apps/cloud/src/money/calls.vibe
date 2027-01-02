@@ -6,6 +6,8 @@ import { dayLimitOn, heldNow, left, moneyBackUntilDay, moneyComesBack } from "..
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
 import { invite, letTheNextIn } from "../access/line.vibe"
 import { countTry } from "../access/tries.vibe"
+import { hangUpAllCloudCalls, isCloudCallsFlagOn } from "../calls/book.vibe"
+import { callsCarrierReady } from "../calls/carrier.vibe"
 import { viewFree } from "../free/calls.vibe"
 import { Refused, afterwards, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
 import { hangUpLinks } from "../links/links.vibe"
@@ -19,7 +21,7 @@ import { setKeep, viewKeep } from "./keep.vibe"
 import { sendReceipts } from "./receipts.vibe"
 import { arrived, buy, customerPage, hasArrived, offer } from "./sale.vibe"
 import { paymentsAreTests } from "./stripe.vibe"
-import { DAY_SECONDS, dayOf, readWallet, setWallet, usedOn } from "./wallet.vibe"
+import { DAY_SECONDS, dayOf, readCloudReserved, readWallet, setWallet, usedOn } from "./wallet.vibe"
 import { hearStripe } from "./webhook.vibe"
 
 export { closeMoney } from "./sale.vibe"
@@ -67,10 +69,11 @@ effect function walletView(db: D1Database, accountId: string, now: number): Wall
         .all<WalletView["lines"][number]>(),
     ),
   )
+  const cloudReserved = try readCloudReserved(db, accountId)
   return {
-    left: left(wallet),
-    held: heldNow(wallet.holds),
-    usedToday: usedOn(wallet, now),
+    left: Math.max(0, left(wallet) - cloudReserved),
+    held: heldNow(wallet.holds) + cloudReserved,
+    usedToday: usedOn(wallet, now) + cloudReserved,
     dayLimit: wallet.dayLimit,
     dayLimitToday: dayLimitOn(wallet, dayOf(now)),
     stopped: wallet.stopped,
@@ -169,11 +172,22 @@ export const moneyOwnerCalls: OwnerHandlers = {
     if (fields.name === "signupsOpen" && on && paymentsAreTests(env)) {
       throw new Refused({ code: "TEST_PAYMENTS" })
     }
+    if (fields.name === "callsOpen" && on) {
+      if (!isCloudCallsFlagOn(env) || !callsCarrierReady(env) || (env.CLOUD_NEVER_KEY ?? "").trim().length < 32) {
+        throw new Refused({
+          code: "NOT_SET_UP",
+          why: "Cloud Phone calls need CLOUD_CALLS_ENABLED=1, a configured carrier (Telnyx or Twilio), and CLOUD_NEVER_KEY.",
+        })
+      }
+    }
     const why = on ? whyItStaysClosed(fields.name, { ...env, AI: hasModels(env) ? "here" : "" }) : ""
     if (!maySwitch(on, why === "")) {
       throw new Refused({ code: "NOT_SET_UP", why })
     }
     try setDeskSwitch(env.DB, fields.name, on)
+    if ((fields.name === "callsOpen" && !on) || (fields.name === "stopped" && on)) {
+      try hangUpAllCloudCalls(env, now)
+    }
     afterwards(asked, hangUpLinks(env, now))
     return { gives: try deskView(env, now) }
   },

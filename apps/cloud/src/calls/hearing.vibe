@@ -117,3 +117,61 @@ export function pcm24kToMulaw8k(pcm24k: Uint8Array): Uint8Array {
   }
   return out
 }
+
+const DTMF_TONE_SAMPLES = 1_280
+const DTMF_GAP_SAMPLES = 640
+const DTMF_PAUSE_SHORT_SAMPLES = 4_000
+const DTMF_PAUSE_LONG_SAMPLES = 8_000
+const DTMF_AMPLITUDE = 7_000
+
+const DTMF_FREQS: Readonly<Record<string, readonly [number, number]>> = {
+  "1": [697, 1209],
+  "2": [697, 1336],
+  "3": [697, 1477],
+  A: [697, 1633],
+  "4": [770, 1209],
+  "5": [770, 1336],
+  "6": [770, 1477],
+  B: [770, 1633],
+  "7": [852, 1209],
+  "8": [852, 1336],
+  "9": [852, 1477],
+  C: [852, 1633],
+  "*": [941, 1209],
+  "0": [941, 1336],
+  "#": [941, 1477],
+  D: [941, 1633],
+}
+
+export function dtmfMulaw8k(digits: string): Uint8Array {
+  const parts: Uint8Array[] = []
+  for (const ch of digits) {
+    if (ch === "w") {
+      const pause = new Uint8Array(DTMF_PAUSE_SHORT_SAMPLES)
+      pause.fill(0xff)
+      parts.push(pause)
+      continue
+    }
+    if (ch === "W") {
+      const pause = new Uint8Array(DTMF_PAUSE_LONG_SAMPLES)
+      pause.fill(0xff)
+      parts.push(pause)
+      continue
+    }
+    const pair = DTMF_FREQS[ch.toUpperCase()]
+    if (pair === undefined) {
+      continue
+    }
+    const [low, high] = pair
+    const tone = new Uint8Array(DTMF_TONE_SAMPLES + DTMF_GAP_SAMPLES)
+    tone.fill(0xff, DTMF_TONE_SAMPLES)
+    const twoPi = 2 * Math.PI
+    for (let i = 0; i < DTMF_TONE_SAMPLES; i += 1) {
+      const t = i / PHONE_RATE
+      const sample = Math.round(DTMF_AMPLITUDE * (Math.sin(twoPi * low * t) + Math.sin(twoPi * high * t)))
+      tone[i] = mulawOf(sample)
+    }
+    parts.push(tone)
+  }
+  return joined(parts)
+}

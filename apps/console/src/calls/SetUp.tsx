@@ -244,6 +244,38 @@ function LetItHangUp({ helper }: { readonly helper: string }) {
   );
 }
 
+function LetItHear() {
+  const [asked, setAsked] = useState(false);
+  const work = useWork();
+  return (
+    <>
+      <p>To know what they say, Bluebox has to hear the call. It writes the words down and keeps no sound. Your Mac must allow that. Without it, Bluebox calls nobody.</p>
+      <BigPress
+        kind={asked ? "plain" : "blue"}
+        loading={work.busy}
+        onClick={() =>
+          work.attempt(async () => {
+            const answer = await openMacSetting("hearing");
+            setAsked(true);
+            if (!answer.ok) return "We could not ask your Mac. Open System Settings yourself: Privacy & Security, then Screen & System Audio Recording.";
+            showPhone(answer);
+            return "";
+          })
+        }
+      >
+        Let Bluebox hear the call
+      </BigPress>
+      {asked ? (
+        <div role="status" className="flex flex-col gap-3 rounded-lg bg-muted p-4">
+          <p>Your Mac asks whether Bluebox may record the sound of other apps. Press Allow.</p>
+          <p>A list opened instead? Switch on Bluebox in it. Then come back here. This page notices it by itself.</p>
+        </div>
+      ) : null}
+      <Problem message={work.problem} />
+    </>
+  );
+}
+
 function GetTheSoundProgram() {
   return (
     <>
@@ -284,7 +316,7 @@ function stepsOf({ home, account, phone }: SetUpFacts): readonly Step[] {
     { title: "Connect your account", done: hasKey(account), how: <ConnectAccount account={account} /> },
     { title: "Your iPhone makes the call", done: home.iPhoneIsSet, how: <CallsFromTheIPhone />, after: <AfterTheIPhone /> },
     { title: "Bluebox may hang up", done: phone.mayHangUp, how: <LetItHangUp helper={phone.helper} /> },
-    { title: "Bluebox may hear and speak", done: mayHearAndSpeak(phone), how: phone.isWhole ? <GetTheSoundProgram /> : <InstallAgain /> },
+    { title: "Bluebox may hear and speak", done: mayHearAndSpeak(phone), how: !phone.isWhole ? <InstallAgain /> : phone.hasSoundTool ? <LetItHear /> : <GetTheSoundProgram /> },
   ];
 }
 

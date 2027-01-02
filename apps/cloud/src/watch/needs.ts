@@ -18,6 +18,7 @@ const BEHIND: Readonly<Record<DeskSwitch, readonly string[]>> = {
   speakingOpen: ["Speaking"],
   listeningOpen: ["Listening"],
   freeOpen: ["Speaking", "Listening", "Thinking"],
+  callsOpen: [],
 };
 
 /** @throws {never} */

@@ -5,6 +5,7 @@ import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
 import { Refused, afterwards, readFields, textField, type Asked, type Person, type Reply } from "../http.vibe"
+import { releaseAllAccountNumbers } from "../calls/number.vibe"
 import { forgetKey } from "../links/links.vibe"
 import { closeMoney } from "../money/calls.vibe"
 import { deleteRemovedVoices } from "../voices/voices.vibe"
@@ -135,6 +136,7 @@ export const accessPersonCalls: PersonHandlers<
   "DELETE /api/cloud/account": effect (asked, person) => {
     try countTry(asked, "stripe-close", person.accountId)
     try closeMoney(asked.env, person.accountId, asked.now)
+    try releaseAllAccountNumbers(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
     try passAHoldOn(asked.env.DB, person.accountId, asked.now)
     afterwards(asked, deleteRemovedVoices(asked.env, asked.now))

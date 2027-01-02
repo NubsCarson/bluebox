@@ -35,7 +35,7 @@ After a restart, or days later, call it again: it goes on where it stopped. When
 ## Make a call
 
 1. `call_start` with `who` and `what`.
-   - `who`: a name from their Contacts ("Mom"), a phone number, a business with its town, or a kind of place such as "a plumber in Dayton". Up to 5, one per line. Bluebox finds the number itself, so do not look it up first.
+   - `who`: a name from their Contacts ("Mom") or a phone number. Up to 5, one per line. For a business, look up its phone number first and pass the number: finding a business by its name is not open yet.
    - `what`: what to ask or say, in the person's own words, with every name, day, time and order number the other side will need. Write "my", not "the user's".
 2. Read `state`:
    - `calling`: say in one short line whom Bluebox calls, with the town when one stands there: a place of the same name can be in another town. `lastTime` is what came out of the last call there. `there` says what time it is at the other end: say it, too, when it is night there.

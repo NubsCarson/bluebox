@@ -6,7 +6,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { Panel } from "../components/shared.tsx";
 import { useResource } from "../resource.ts";
 import { KeyHelp } from "./KeyHelp.tsx";
-import { AskTwice, Lead, LinkButton, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, SignInAgain, SignedIn } from "./parts.tsx";
+import { AskTwice, Lead, LinkButton, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, Side, SignedIn, SignInAgain } from "./parts.tsx";
 import { arrivals, showAccount, useWork } from "./state.ts";
 import { counted, dayWords, usedWords } from "./words.ts";
 
@@ -257,8 +257,10 @@ export default function KeysPage() {
         {(person) => (
           <>
             <LookForComputers />
-            <PageTitle>Keys and links</PageTitle>
-            <Lead>For the Bluebox program on your Mac, and for online agents. You don&apos;t need any of this to use your voice here.</Lead>
+            <Side>
+              <PageTitle>Keys and links</PageTitle>
+              <Lead>For the Bluebox program on your Mac, and for online agents. You don&apos;t need any of this to use your voice here.</Lead>
+            </Side>
             {person.projects.map((project) => (
               <ProjectWindow key={project.id} project={project} mayAddKeys={person.mayAddKeys} />
             ))}

@@ -4,8 +4,9 @@ import { mailWorks } from "../access/mail.vibe"
 import { carrierSmsSender, maskPhoneNumber, phoneHashOf } from "../access/phone-auth.vibe"
 import { newId } from "../access/secrets.ts"
 import { askCode, openSession, readEmail, tryCode } from "../access/sign-in.vibe"
+import { visitor } from "../access/tries.vibe"
 import { callsCarrierReady, selectCarrier } from "../calls/carrier.vibe"
-import { mayDialNumber, readNumber } from "../calls/number.vibe"
+import { enforceGlobalAndPhoneSmsOtpCaps, mayDialNumber, readNumber } from "../calls/number.vibe"
 import { newCallId, newVerificationCode, sameText } from "../calls/outside.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
@@ -268,11 +269,24 @@ effect function handleAuthorizeEmail(asked: Asked): Response!Refused {
   })
 }
 
-effect function sendOAuthPhoneOtp(env: Env, phoneInput: string, now: number): { readonly challengeId: string; readonly masked: string }!Refused {
+effect function sendOAuthPhoneOtp(asked: Asked, phoneInput: string): { readonly challengeId: string; readonly masked: string }!Refused {
+  const { env, now } = asked
   const dialed = readNumber(phoneInput)
   if (!mayDialNumber(dialed)) {
-    throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US or Canada phone number." })
+    throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US phone number." })
   }
+  const ipWin = Math.floor(now / 3_600) * 3_600
+  const ipOk = try one(
+    env.DB,
+    `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES ('phone-auth-ip-hour', ?, ?, 1)
+     ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = count + 1 WHERE count < 10 RETURNING count`,
+    sha256Hex(visitor(asked)),
+    ipWin,
+  )
+  if (ipOk === null) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many verification requests from this network. Wait an hour." })
+  }
+  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now)
   const challengeId = `pauth_${newCallId()}`
   const code = newVerificationCode()
   const codeHash = sha256Hex(`${challengeId}:${code}`)
@@ -393,7 +407,7 @@ effect function handleAuthorizePhone(asked: Asked): Response!Refused {
   }
   const { form, authReq, clientName } = bound
   const rawPhone = (form.phone ?? "").trim()
-  const sent = (sendOAuthPhoneOtp(asked.env, rawPhone, asked.now) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
+  const sent = (sendOAuthPhoneOtp(asked, rawPhone) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
   if (!sent.ok) {
     return signInPage({
       requestId: authReq.id,

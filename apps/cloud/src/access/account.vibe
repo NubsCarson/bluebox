@@ -272,6 +272,29 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
     sql(db, "UPDATE voices SET name = '', removed_at = COALESCE(removed_at, ?) WHERE account_id = ?", now, accountId),
     sql(db, "DELETE FROM voice_sentences WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM waste WHERE account_id = ?", accountId),
+    sql(
+      db,
+      `UPDATE cloud_phone_numbers
+       SET status = CASE
+             WHEN kind = 'dedicated_bluebox' AND carrier_number_id IS NOT NULL THEN 'pending'
+             ELSE 'released'
+           END,
+           release_requested_at = CASE
+             WHEN kind = 'dedicated_bluebox' AND carrier_number_id IS NOT NULL THEN COALESCE(release_requested_at, ?)
+             ELSE release_requested_at
+           END,
+           released_at = CASE
+             WHEN kind = 'dedicated_bluebox' AND carrier_number_id IS NOT NULL THEN released_at
+             ELSE COALESCE(released_at, ?)
+           END,
+           is_default = 0,
+           inbound_enabled = 0,
+           outbound_enabled = 0
+       WHERE account_id = ? AND status <> 'released'`,
+      now,
+      now,
+      accountId,
+    ),
   ])
   for (const link of links) {
     try dropLink(env, link.id, now)

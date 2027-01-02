@@ -90,6 +90,7 @@ beforeAll(async () => {
     CLOUD_MAIL_FROM: "codes@example.com",
     CLOUD_CALLS_ENABLED: "1",
     CLOUD_CARRIER_PRIMARY: "telnyx",
+    CLOUD_NEVER_KEY: "test-never-key-".repeat(3),
     ...carrier.envVars(),
     ...cartesiaVars(cartesia),
   });
@@ -462,6 +463,36 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     );
     expect(voicesRes.status).toBe(200);
     expect((voicesRes.body.result as { readonly structuredContent: { readonly voices: readonly unknown[] } }).structuredContent.voices.length).toBeGreaterThan(0);
+
+    const noCallerIdCall = await mcpPost(
+      "/mcp/openai",
+      {
+        jsonrpc: "2.0",
+        id: 121,
+        method: "tools/call",
+        params: {
+          name: "bluebox_call_start",
+          arguments: { to: "+14155550188", task: "Check if the prescription is ready.", caller_name: "Sam" },
+        },
+      },
+      tokens.access_token,
+    );
+    expect(noCallerIdCall.status).toBe(200);
+    expect((noCallerIdCall.body.result as { readonly isError: boolean; readonly structuredContent: { readonly error: string } })).toMatchObject({
+      isError: true,
+      structuredContent: { error: "CALLER_ID_REQUIRED" },
+    });
+
+    if (accountRow !== null) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      await cloud.env.DB.prepare(
+        `INSERT INTO cloud_phone_numbers
+           (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+         VALUES ('num_chatgpt_ver', ?, '+14155550166', 'verified_caller_id', 'telnyx', NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+      )
+        .bind(accountRow.id, nowSec, nowSec)
+        .run();
+    }
 
     const callStart = await mcpPost(
       "/mcp/openai",

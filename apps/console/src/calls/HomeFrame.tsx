@@ -31,7 +31,7 @@ export function HomeFrame({ at, fills = false, tab = TAB_NAME, children }: { rea
     if (page !== null) page.ownerDocument.title = tab;
   };
   return (
-    <div ref={nameTheTab} className={cn("flex flex-col text-foreground", fills ? "h-dvh min-h-[24rem]" : "min-h-dvh")}>
+    <div ref={nameTheTab} data-bbx="home" data-room="blue" className={cn("flex flex-col bg-background text-foreground", fills ? "h-dvh min-h-[24rem]" : "min-h-dvh")}>
       <HomeHeader low={fills}>
         <nav aria-label="Main" className="-mr-2.5 sm:-mr-3.5">
           <NavLink href="/call/more" here={at === "/call/more"}>
@@ -39,7 +39,7 @@ export function HomeFrame({ at, fills = false, tab = TAB_NAME, children }: { rea
           </NavLink>
         </nav>
       </HomeHeader>
-      <main className={cn("mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 px-5 pt-6 sm:px-6 sm:pt-12", fills ? "min-h-0 pb-5 [@media(height<34rem)]:pt-1" : "pb-20 max-[22.5rem]:pt-3")}>{children}</main>
+      <main className={cn("flex w-full flex-1 flex-col gap-4 px-(--side) pt-5 sm:pt-8", fills ? "min-h-0 pb-5 [@media(height<34rem)]:pt-1" : "pb-20 max-[22.5rem]:pt-3")}>{children}</main>
     </div>
   );
 }
