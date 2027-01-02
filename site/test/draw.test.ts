@@ -40,7 +40,7 @@ describe("The pages as files, before anything runs", () => {
 
   test("The front page says without a click what it is, what it costs and whether it is open, and /get says what it needs", () => {
     const words = textOf(pages.get("/") ?? "");
-    for (const fact of ["Our AI calls, from your own number", "Your first call is free. Then $9.99 a month (planned).", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
+    for (const fact of ["from your own number", "First call free, then $9.99 a month.", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
     expect(textOf(pages.get("/get") ?? "")).toContain("an iPhone and a Mac with an Apple chip");
   });
 
@@ -48,11 +48,20 @@ describe("The pages as files, before anything runs", () => {
     for (const [path, html] of pages) expect([path, /no free (?:one|calls?)|nothing (?:else |at Bluebox )?is free|ours sends a bill/i.exec(textOf(html))?.[0]]).toEqual([path, undefined]);
   });
 
-  test("There is one way to get in line: the same button on every page, and one field behind it", () => {
+  test("There is one way to get started: the same button on every page, and onboarding behind /get", () => {
     for (const [path, html] of pages) {
       expect([path, html.includes('href="/get"')]).toEqual([path, true]);
-      expect([path, (html.match(/type="email"/g) ?? []).length]).toEqual([path, path === "/get" ? 1 : 0]);
-      expect([path, textOf(html).includes("Get Bluebox")]).toEqual([path, IS_OPEN && /^\/(?:blog|for)\//.test(path)]);
+      if (IS_OPEN) {
+        if (path === "/get") {
+          expect(html).toContain("https://app.blueboxphone.com/sign-in");
+          expect(html).toContain("Claude Code");
+          expect(html).not.toContain("Cursor");
+        }
+        expect([path, textOf(html).includes("Get Bluebox")]).toEqual([path, true]);
+      } else {
+        expect([path, (html.match(/type="email"/g) ?? []).length]).toEqual([path, path === "/get" ? 1 : 0]);
+        expect([path, textOf(html).includes("Get Bluebox")]).toEqual([path, false]);
+      }
     }
   });
 
@@ -61,9 +70,9 @@ describe("The pages as files, before anything runs", () => {
     for (const [path, html] of pages) expect([path, /says (?:so )?first|first sentence says|I'm an AI, calling/i.exec(textOf(html))?.[0]]).toEqual([path, undefined]);
   });
 
-  test("Holding, phone menus and voicemail are told as far as real calls have shown them, on our own test line, and that nobody picks up yet", () => {
+  test("Holding, phone menus and voicemail are told as far as real calls have shown them, on our own test line", () => {
     const words = textOf(pages.get("/truth") ?? "");
-    for (const fact of ["worked in real calls to our own test line", "picking up when somebody calls you"]) expect(words).toContain(fact);
+    for (const fact of ["worked in real calls to our own test line", "tried that with our own test line"]) expect(words).toContain(fact);
     for (const [path, html] of pages) expect([path, /not proven|no real call|can't (?:hold|wait on hold)/i.exec(textOf(html))?.[0]]).toEqual([path, undefined]);
   });
 
@@ -80,10 +89,10 @@ describe("The line for an AI agent, and the day Bluebox opens", () => {
     for (const [path, html] of asIfClosed) expect([path, ...shows(html)]).toEqual([path, false, false]);
   });
 
-  test("From then on it stands next to the line for people, on the two pages where they ask how to begin, and nowhere else", () => {
+  test("From then on it stands next to the doors on /get and /how, and nowhere else", () => {
     for (const [path, html] of asIfOpen) expect([path, ...shows(html)]).toEqual([path, withTheLine.includes(path), withTheLine.includes(path)]);
     for (const path of withTheLine) expect(asIfOpen.get(path)).toContain('href="/get"');
-    expect(asIfOpen.get("/get")?.match(/type="email"/g)).toHaveLength(1);
+    expect(asIfOpen.get("/get")).toContain("https://app.blueboxphone.com/sign-in");
   });
 
   test("It is word for word the line of the program", () => {

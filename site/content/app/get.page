@@ -1,11 +1,11 @@
 ---
 path: /get
-title: Get in line for Bluebox: what it needs and costs
-description: <<open? Leave your email, or paste a line to your AI agent. :: Not open yet. Leave your email, get one mail.>> Your first call is free. Then $9.99 a month (planned). You need an iPhone and a Mac with an Apple chip.
-h1: Get in line.
+title: Get Bluebox: what it costs
+description: <<open? Works in your agent or on your Mac. Sign in at app.blueboxphone.com or paste one line. :: Not open yet. Leave your email and we will write once.>> First call free, then $9.99 a month.
+h1: Get Bluebox.
 card: Two devices, one line, and Dave is ahead of you.
 next: 
 updated: 2026-12-31
 ---
 
-You need an iPhone and a Mac with an Apple chip (M1 or newer) and macOS 14.4 or later. {{first-call}} The first one lasts at most 3 minutes, and hold music counts. It needs no card. {{plan}} buys {{plan-calls}}. Changed your mind within 7 days after your first payment? You get back the money you did not use. <<open? :: It is not open yet, and nothing is for sale today.>> Leave your email, and you get one mail when it is your turn. It starts in the US.
+You need an iPhone and a Mac with an Apple chip (M1 or newer) and macOS 14.4 or later. {{first-call}} The first one lasts at most 3 minutes, and hold music counts. It needs no card. {{plan}} buys {{plan-calls}}. Changed your mind within 7 days after your first payment? You get back the money you did not use. <<open? Sign in at app.blueboxphone.com, or install from Terminal or your AI agent. :: It is not open yet, and nothing is for sale today. Leave your email, and you get one mail when it is your turn.>> It starts in the US.

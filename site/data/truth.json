@@ -1,7 +1,7 @@
 {
   "siteOnlineSince": "2026-12-31",
-  "open": false,
-  "pricesConfirmed": false,
+  "open": true,
+  "pricesConfirmed": true,
   "callsWithoutOwnVoice": true,
   "holdTestPassed": true,
   "holdOnOtherLines": false,

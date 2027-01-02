@@ -47,11 +47,11 @@ And then there are the apps that say "your number" and leave the how to your ima
 | DialMCP | Your number, after a code by text message{{^dialmcp}} | An assistant such as Claude or Codex | {{=dialmcp}} |
 | CALL-E | One from {{calle-pool}}. Or your own phone line, if you can connect one | An AI assistant, or its website | {{calle-minute}} for one minute |
 | Telebee, called ClawCall until December | A US or Canadian number that comes with the plan{{^telebee}} | An assistant such as ChatGPT or Claude | {{telebee-price}}, after a free trial |
-| Bluebox | Your number, over your own iPhone | An iPhone and a Mac with an Apple chip | <<open? :: Not open yet.>> Planned: the first call is free, up to 3 minutes. Then {{plan}} a month, {{minute}} a minute |
+| Bluebox | Your number, over your own iPhone | An iPhone and a Mac with an Apple chip | <<open? :: Not open yet. >><<pricesConfirmed? The :: Planned: the>> first call is free, up to 3 minutes. Then {{plan}} a month, {{minute}} a minute |
 
 "Not stated" means we did not find it on the page we link. It does not mean no. ChatGPT, Gemini, Grok, Muse and Claude have [a table of their own](/blog/can-chatgpt-call-a-shop).
 
-Our price looks small in this table. It is also the only one you can't buy yet. Please see it that way.
+<<open? :: Our price looks small in this table. It is also the only one you can't buy yet. Please see it that way.>>
 
 If you can build a Mac app yourself, {{phone-assistant}} is a prototype with open code that calls over your own iPhone, too.
 
@@ -65,7 +65,7 @@ It runs only on the {{=pixel}}. Google's page says nothing about the iPhone. Wha
 
 It has {{mitra}} in the App Store. We have none<<open? . :: , because nobody can use us yet.>> Take it if you miss calls all day, have no Mac, or need something this week. It also picks up when people call you, which Bluebox does not do.
 
-Wait for us if you have a newer Mac anyway, dread two or three calls a month, and don't mind paying later. {{first-call}} You can [get in line](/get).
+<<open? Try us if you have a newer Mac anyway and dread two or three calls a month. {{first-call}} [Get Bluebox](/get). :: Wait for us if you have a newer Mac anyway, dread two or three calls a month, and don't mind paying later. {{first-call}} You can [get in line](/get).>>
 
 ## If you are looking at CALL-E
 
