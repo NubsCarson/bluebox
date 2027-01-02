@@ -5,7 +5,9 @@ import path from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { CLOUD_WORDS_VERSION } from "@bluebox/core";
 import { CloudPhoneApp } from "../src/cloud-phone/CloudPhoneApp.tsx";
+import { PhoneSignIn } from "../src/cloud-phone/PhoneSignIn.tsx";
 import type { AccountPhoneNumber, CloudCallRecord, CloudCallsSnapshot } from "../src/cloud-phone/client.ts";
 import { pageAt } from "../src/pages.ts";
 
@@ -91,7 +93,7 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
   test("M3: shows honest full-screen closed notice with /get link and ZERO preview, ZERO internal env names, and ZERO payment buttons (even with ?demo=1)", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      jsonResponse({ error: "NOT_OPEN", message: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." }, 503),
+      jsonResponse({ error: "NOT_OPEN", message: "Calls without a Mac are switched off right now." }, 503),
     );
 
     const container = document.createElement("div");
@@ -100,8 +102,8 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     act(() => root.render(<CloudPhoneApp address={new URL("https://app.blueboxphone.com/phone?demo=1")} />));
 
     await waitForView(() => {
-      expect(container.textContent).toContain("Not open yet.");
-      expect(container.textContent).toContain("Calls without a Mac are not open yet");
+      expect(container.textContent).toContain("Switched off.");
+      expect(container.textContent).toContain("Calls without a Mac are switched off right now.");
     });
 
     expect(container.textContent).not.toContain("CLOUD_CALLS_ENABLED");
@@ -144,6 +146,46 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     expect(container.textContent).not.toContain("Preview");
     expect(consoleError).not.toHaveBeenCalled();
 
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  test("asks for the yes to 18 and the terms after the right code, once, and sends the version it showed", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const typed: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+      if (url === "/api/cloud/auth/phone/start") return Promise.resolve(jsonResponse({ challengeId: "pauth_1", phoneMasked: "+1•••5550199", expiresAt: 4_000_000_000 }));
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { readonly agreed?: number }) : {};
+      typed.push(body);
+      return Promise.resolve(
+        body.agreed === CLOUD_WORDS_VERSION
+          ? jsonResponse({ accountId: "acc_1", isNewAccount: true, phoneMasked: "+1•••5550199", verifiedCallerId: "+14155550199", freeCallEligible: false, agentPaired: false })
+          : jsonResponse({ error: "MUST_AGREE", message: "One yes is missing." }, 403),
+      );
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(<PhoneSignIn onSignedIn={() => undefined} />));
+    const type = (name: string, value: string) => act(() => setFieldValue(container.querySelector<HTMLInputElement>(`input[name="${name}"]`) ?? document.createElement("input"), value));
+    type("phone", "(415) 555-0199");
+    act(() => findButton(container, "Send code").click());
+    await waitForView(() => expect(container.querySelector('input[name="code"]')).not.toBeNull());
+    expect(container.querySelector('[role="checkbox"]')).toBeNull();
+    type("code", "123456");
+    act(() => findButton(container, "Verify and sign in").click());
+    await waitForView(() => expect(container.textContent).toContain("I am 18 or older and I agree to the terms and the privacy page."));
+    act(() => findButton(container, "Verify and sign in").click());
+    await waitForView(() => expect(container.textContent).toContain("Tick the line first."));
+    act(() => container.querySelector<HTMLButtonElement>('[role="checkbox"]')?.click());
+    act(() => findButton(container, "Verify and sign in").click());
+    await waitForView(() => expect(container.textContent).toContain("Phone number verified"));
+    expect(typed).toEqual([
+      { challengeId: "pauth_1", code: "123456" },
+      { challengeId: "pauth_1", code: "123456", agreed: CLOUD_WORDS_VERSION },
+    ]);
+    expect(consoleError).not.toHaveBeenCalled();
     act(() => root.unmount());
     container.remove();
   });

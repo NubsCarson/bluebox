@@ -1,4 +1,6 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"
+import { MOST_TASK_LETTERS } from "../calls/policy.ts";
+
 const BEARER_SECURITY = [{ bearerAuth: [] }];
 
 const ERROR_SCHEMA = {
@@ -21,18 +23,20 @@ const CALL_SCHEMA = {
     to: { type: "string", example: "+14155550199" },
     caller_name: { type: "string", example: "Alex" },
     task: { type: "string", example: "Ask for a table for 4 on Friday at 7pm." },
-    voice: { type: "string", example: "ready" },
     status: { type: "string", enum: ["starting", "ringing", "talking", "done", "failed"] },
     seconds: { type: "integer", minimum: 0 },
     max_seconds: { type: "integer", minimum: 60 },
     charged_micros: { type: "integer", minimum: 0 },
     reserved_micros: { type: "integer", minimum: 0 },
     broke: { type: "boolean" },
-    result: { type: "string" },
+    ending: { type: "boolean" },
+    carrier_call_id: { type: ["string", "null"] },
+    result: { type: "string", description: "How the call ended, in one sentence" },
     created_at: { type: "integer" },
     ended_at: { type: ["integer", "null"] },
     turns: {
       type: "array",
+      description: "What both sides said. Words, names and numbers are deleted 7 days after the call.",
       items: {
         type: "object",
         required: ["who", "words"],
@@ -58,6 +62,8 @@ const NUMBER_SCHEMA = {
     inboundEnabled: { type: "boolean" },
     outboundEnabled: { type: "boolean" },
     isDefault: { type: "boolean" },
+    verifiedAt: { type: ["integer", "null"] },
+    createdAt: { type: "integer" },
   },
 };
 
@@ -299,7 +305,7 @@ const SYSTEM_AND_VOICE_PATHS: Readonly<Record<string, unknown>> = {
     post: {
       operationId: "findBusinessNumber",
       summary: "Look up a US business phone number",
-      tags: ["Calls"],
+      tags: ["Finding"],
       security: BEARER_SECURITY,
       requestBody: {
         required: true,
@@ -320,7 +326,9 @@ const SYSTEM_AND_VOICE_PATHS: Readonly<Record<string, unknown>> = {
       responses: {
         "200": { description: "Matching business phone numbers" },
         "401": { description: "Invalid API key", ...ERROR_RESPONSE },
-        "503": { description: "Place directory not currently enabled", ...ERROR_RESPONSE },
+        "402": { description: "No open plan", ...ERROR_RESPONSE },
+        "429": { description: "The look-ups of today are used up", ...ERROR_RESPONSE },
+        "503": { description: "Finding numbers is switched off", ...ERROR_RESPONSE },
       },
     },
   },
@@ -330,7 +338,7 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
   "/v1/calls": {
     get: {
       operationId: "listCalls",
-      summary: "List recent Cloud Phone calls and active concurrency summary",
+      summary: "List the latest calls, and how many are running now",
       tags: ["Calls"],
       security: BEARER_SECURITY,
       responses: {
@@ -351,12 +359,14 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
           },
         },
         "401": { description: "Unauthorized", ...ERROR_RESPONSE },
-        "503": { description: "Cloud Phone disabled", ...ERROR_RESPONSE },
+        "503": { description: "Calls are switched off", ...ERROR_RESPONSE },
       },
     },
     post: {
       operationId: "startCall",
-      summary: "Place an outbound Cloud Phone call (no recording, $0 on our-side failure)",
+      summary: "Call an ordinary US phone number",
+      description:
+        "Bluebox calls the number, says for whom it calls, and says that it is an AI when asked. One call at a time, for at most 10 minutes. It needs an open plan and a number of your own to call from, and it is paid from your balance. A call that breaks on our side costs nothing. Calls are never recorded.",
       tags: ["Calls"],
       security: BEARER_SECURITY,
       requestBody: {
@@ -367,11 +377,11 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
               type: "object",
               required: ["to", "task"],
               properties: {
-                to: { type: "string", example: "+14155550199", description: "US E.164 phone number (1 call at a time, paid plan required)" },
-                task: { type: "string", example: "Book a table for 4 on Friday at 7pm." },
+                to: { type: "string", example: "+14155550199", description: "An ordinary US phone number in E.164 format" },
+                task: { type: "string", maxLength: MOST_TASK_LETTERS, example: "Book a table for 4 on Friday at 7pm." },
                 caller_name: { type: "string", example: "Alex" },
-                voice: { type: "string", example: "ready_skylar" },
-                from: { type: "string", example: "+14155550100" },
+                voice: { type: "string", example: "ready_skylar", description: "A voice from GET /v1/voices" },
+                from: { type: "string", example: "+14155550100", description: "One of your numbers from GET /v1/numbers" },
                 max_seconds: { type: "integer", minimum: 60, maximum: 600, default: 600 },
                 carrier: { type: "string", enum: ["telnyx", "twilio"] },
               },
@@ -405,16 +415,18 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
         },
         "400": { description: "Invalid phone number or request", ...ERROR_RESPONSE },
         "401": { description: "Unauthorized", ...ERROR_RESPONSE },
-        "402": { description: "Insufficient balance", ...ERROR_RESPONSE },
-        "429": { description: "Anti-spam rate limit reached", ...ERROR_RESPONSE },
-        "503": { description: "Cloud Phone disabled", ...ERROR_RESPONSE },
+        "402": { description: "No open plan, or not enough balance", ...ERROR_RESPONSE },
+        "403": { description: "No number of your own to call from, a number that wants no calls, or a task that is not allowed", ...ERROR_RESPONSE },
+        "404": { description: "This voice is not yours", ...ERROR_RESPONSE },
+        "429": { description: "A call is running already, or too many calls", ...ERROR_RESPONSE },
+        "503": { description: "Calls are switched off", ...ERROR_RESPONSE },
       },
     },
   },
   "/v1/calls/{id}": {
     get: {
       operationId: "getCall",
-      summary: "Get live status, result summary, and transcript turns for a call",
+      summary: "See the status, the result and the words of a call",
       tags: ["Calls"],
       security: BEARER_SECURITY,
       parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
@@ -428,7 +440,7 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
   "/v1/calls/{id}/dtmf": {
     post: {
       operationId: "sendCallDtmf",
-      summary: "Send keypad DTMF tones (0-9, *, #) during an active phone menu",
+      summary: "Press keys (0-9, *, #) during a call",
       tags: ["Calls"],
       security: BEARER_SECURITY,
       parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
@@ -456,7 +468,7 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
   "/v1/calls/{id}/end": {
     post: {
       operationId: "endCall",
-      summary: "Hang up an active Cloud Phone call immediately",
+      summary: "Hang up a running call at once",
       tags: ["Calls"],
       security: BEARER_SECURITY,
       parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
@@ -469,7 +481,7 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
   "/v1/numbers": {
     get: {
       operationId: "listNumbers",
-      summary: "List your verified Caller IDs and dedicated Bluebox phone numbers",
+      summary: "List your numbers: the confirmed ones to call from, and the rented ones that also answer",
       tags: ["Numbers"],
       security: BEARER_SECURITY,
       responses: {
@@ -491,7 +503,8 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
   "/v1/numbers/dedicated": {
     post: {
       operationId: "provisionDedicatedNumber",
-      summary: "Provision a dedicated Bluebox phone number for inbound and outbound calls",
+      summary: "Rent a phone number that calls and answers",
+      description: "It is paid each month from your balance, and the answer says how much. Only an API key may do this, never a connected AI app.",
       tags: ["Numbers"],
       security: BEARER_SECURITY,
       requestBody: {
@@ -513,18 +526,24 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
           description: "Provisioned dedicated number",
           content: { "application/json": { schema: { type: "object", properties: { number: { $ref: "#/components/schemas/PhoneNumber" } } } } },
         },
+        "401": { description: "Unauthorized", ...ERROR_RESPONSE },
+        "402": { description: "No open plan, or not enough balance", ...ERROR_RESPONSE },
+        "403": { description: "A connected AI app cannot rent a number", ...ERROR_RESPONSE },
+        "503": { description: "Calls are switched off", ...ERROR_RESPONSE },
       },
     },
   },
   "/v1/numbers/{id}": {
     delete: {
       operationId: "releaseNumber",
-      summary: "Release a verified Caller ID or dedicated Bluebox number",
+      summary: "Give a number back",
+      description: "Only an API key may do this, never a connected AI app.",
       tags: ["Numbers"],
       security: BEARER_SECURITY,
       parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
       responses: {
         "200": { description: "Number released", content: { "application/json": { schema: { type: "object", properties: { ok: { type: "boolean" } } } } } },
+        "403": { description: "A connected AI app cannot give a number back", ...ERROR_RESPONSE },
         "404": { description: "Number not found", ...ERROR_RESPONSE },
       },
     },
@@ -532,7 +551,7 @@ const CALL_AND_NUMBER_PATHS: Readonly<Record<string, unknown>> = {
 };
 
 /** @throws {never} */
-export function buildOpenApiSpec(origin: string): Readonly<Record<string, unknown>> {
+export function buildOpenApiSpec(origin: string, callsOpen: boolean): Readonly<Record<string, unknown>> {
   const cleanOrigin = origin.replace(/\/+$/, "");
   return {
     openapi: "3.1.0",
@@ -540,7 +559,7 @@ export function buildOpenApiSpec(origin: string): Readonly<Record<string, unknow
       title: "Bluebox Cloud API",
       version: "1.0.0",
       description:
-        "Make phone calls, synthesize speech in your own cloned or ready voice, transcribe audio, and connect AI assistants (ChatGPT, Claude, Codex, Antigravity) to Bluebox Cloud.",
+        `${callsOpen ? "Call US phone numbers, turn" : "Turn"} text into speech in your own copied voice or a ready voice, turn speech into text, and connect AI apps such as ChatGPT and Claude at ${cleanOrigin}/mcp.`,
       contact: {
         name: "Bluebox",
         url: "https://blueboxphone.com",
@@ -554,18 +573,17 @@ export function buildOpenApiSpec(origin: string): Readonly<Record<string, unknow
           type: "http",
           scheme: "bearer",
           description:
-            "Use a Bluebox API key (`bb_...`) created in https://app.blueboxphone.com/keys or an OAuth 2.1 access token issued via /oauth/token.",
+            `Use a Bluebox API key (\`bbx_key_...\`), made at ${cleanOrigin}/keys.${callsOpen ? " The calls and numbers also take the OAuth 2.1 access token of a connected AI app." : ""}`,
         },
       },
       schemas: {
         Error: ERROR_SCHEMA,
-        CloudCall: CALL_SCHEMA,
-        PhoneNumber: NUMBER_SCHEMA,
+        ...(callsOpen ? { CloudCall: CALL_SCHEMA, PhoneNumber: NUMBER_SCHEMA } : {}),
       },
     },
     paths: {
       ...SYSTEM_AND_VOICE_PATHS,
-      ...CALL_AND_NUMBER_PATHS,
+      ...(callsOpen ? CALL_AND_NUMBER_PATHS : {}),
     },
   };
 }

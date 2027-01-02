@@ -2,12 +2,13 @@
 import { CLOUD_REFUSALS, sha256Hex } from "@bluebox/core"
 import { isFresh } from "../../gen/cloud__access.ts"
 import { mailWorks } from "../access/mail.vibe"
+import { assertPhoneSignInOpen, phoneSignInOpen, sendPhoneCode, tryPhoneCode } from "../access/phone-auth.vibe"
 import { robotCheckOnPage } from "../access/robots.vibe"
 import { askCode, openSession, readEmail, tryCode } from "../access/sign-in.vibe"
 import { sameText } from "../calls/outside.ts"
 import { one } from "../db.vibe"
 import type { Env } from "../env.vibe"
-import { MAX_JSON_BYTES, Refused, json, readBytes, readFields, type Asked, type PlainRoute } from "../http.vibe"
+import { MAX_JSON_BYTES, json, readBytes, readFields, type Asked, type PlainRoute, type Refused } from "../http.vibe"
 import { rawResponse } from "../reply.ts"
 import { newCookie, readCookie, readPerson } from "../session.vibe"
 import {
@@ -46,7 +47,6 @@ import {
   type AuthRequestRow,
 } from "./oauth-store.vibe"
 import { codePage, consentPage, consentsPage, oauthErrorPage, signInPage, wayBackPage } from "./pages.ts"
-import { phoneSignInOpen, sendPhoneCode, tryPhoneCode } from "./phone.vibe"
 import { handleCloudMcpRequest } from "./tools.vibe"
 
 const MAX_FORM_BYTES = 16_384
@@ -260,25 +260,20 @@ effect function handleAuthorizeEmail(asked: Asked): Response!Refused {
   return codePage({ ...page, channel: "email", contactMasked })
 }
 
-effect function phoneMustBeOpen({ env }: Asked): void!Refused {
-  if (!(try phoneSignInOpen(env))) {
-    throw new Refused({ code: "NOT_OPEN", why: "Signing in with a phone number is not open yet." })
-  }
-}
-
 effect function handleAuthorizePhone(asked: Asked): Response!Refused {
-  try phoneMustBeOpen(asked)
+  try assertPhoneSignInOpen(asked.env)
   const bound = try readBoundForm(asked)
   if ("errorResponse" in bound) {
     return bound.errorResponse
   }
   const { form, authReq, page } = bound
-  const sent = (sendPhoneCode(asked, (form.phone ?? "").trim(), form[ROBOT_FIELD]) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
+  const sent = (sendPhoneCode(asked, { phone: form.phone ?? "", robotCheck: form[ROBOT_FIELD] }) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
   if (!sent.ok) {
     return try askToSignIn(asked.env, page, wordsOf(sent.refused))
   }
-  try setAuthRequestChallenge(asked.env.DB, authReq.id, "phone", sent.value.challengeId, sent.value.masked)
-  return codePage({ ...page, channel: "phone", contactMasked: sent.value.masked })
+  const { challengeId, phoneMasked } = sent.value
+  try setAuthRequestChallenge(asked.env.DB, authReq.id, "phone", challengeId, phoneMasked)
+  return codePage({ ...page, channel: "phone", contactMasked: phoneMasked })
 }
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / An account opens only after one yes to being 18 and to the terms"
@@ -287,11 +282,10 @@ function shownVersion({ agreed = "" }: Readonly<Record<string, string>>): number
 }
 
 effect function tryEitherCode(asked: Asked, { channel, challengeId }: AuthRequestRow, code: string, agreed: number | undefined): string!Refused {
-  if (channel === "phone") {
-    try phoneMustBeOpen(asked)
-    return try tryPhoneCode(asked, challengeId ?? "", code, agreed)
-  }
-  return try tryCode(asked, challengeId ?? "", code, agreed)
+  const codeId = challengeId ?? ""
+  return channel === "phone"
+    ? (try tryPhoneCode(asked, { challengeId: codeId, code, ...(agreed === undefined ? {} : { agreed }) })).accountId
+    : try tryCode(asked, codeId, code, agreed)
 }
 
 effect function handleAuthorizeCode(asked: Asked): Response!Refused {

@@ -8,17 +8,20 @@ import { unstable_splitSqlQuery } from "wrangler";
 import { findsADay, houseFindsADay, wishesADay } from "../gen/cloud__find.ts";
 import { tidyAccess } from "../src/access/calls.vibe";
 import { addKey } from "../src/access/account.vibe";
+import { sendPhoneCode, tryPhoneCode } from "../src/access/phone-auth.vibe";
+import { GLOBAL_SMS_OTP_PER_DAY, SMS_OTP_KEPT_FOR_ACCOUNTS } from "../src/calls/number.vibe";
 import { fetchCimdDocument } from "../src/mcp/crypto.ts";
 import { findForAccount } from "../src/mcp/find.vibe";
-import { sendPhoneCode, tryPhoneCode } from "../src/mcp/phone.vibe";
+import { SESSION_COOKIE } from "../src/session.vibe";
 import { Assistant, CLAUDE, wayBackOf } from "./assistant.ts";
 import { OWNER_EMAIL, PUBLIC_URL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
 import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
+import { cartesiaVars, startCartesia, type FakeCartesia } from "./fake-cartesia.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { LUIGI, pretendPlaces } from "./fake-places.ts";
 import { startRobots, type FakeRobots } from "./fake-robots.ts";
 import { startSpeech, voiceVars, type FakeSpeech } from "./fake-speech.ts";
-import { givePlan } from "./voice.ts";
+import { giveMoney, givePlan } from "./voice.ts";
 
 const PLACES = path.resolve(import.meta.dirname, "../places/0001_places.sql");
 const DAY = 86_400;
@@ -36,6 +39,20 @@ const words = async (answer: { readonly json: () => Promise<unknown> }) => (awai
 function askedFrom(ip: string) {
   const url = new URL("/oauth/authorize/phone", PUBLIC_URL);
   return { request: new Request(url, { headers: { "cf-connecting-ip": ip } }), url, env: cloud.env, params: {}, now: now(), later: () => undefined };
+}
+
+interface Description {
+  readonly info: { readonly description: string };
+  readonly paths: Readonly<Record<string, unknown>>;
+  readonly components: { readonly schemas: Readonly<Record<string, unknown>>; readonly securitySchemes: { readonly bearerAuth: { readonly description: string } } };
+}
+
+async function readDescription(from: RunningCloud): Promise<Description> {
+  return (await (await from.fetch("/v1/openapi.json")).json()) as Description;
+}
+
+async function loadPlaces(into: RunningCloud): Promise<void> {
+  for (const statement of [...unstable_splitSqlQuery(fs.readFileSync(PLACES, "utf8")), ...pretendPlaces()]) await into.env.PLACES?.prepare(statement).run();
 }
 
 beforeAll(async () => {
@@ -268,27 +285,37 @@ describe("The page on which a person lets an AI app in", () => {
     const sent = carrier.verificationCodes.length;
     expect((await app.press("phone", { phone: "+14155550171" })).status).toBe(503);
     await db("UPDATE mcp_oauth_auth_requests SET step = 'code', channel = 'phone', challenge_id = 'pauth_1'").run();
-    expect((await app.press("code", { code: "123456" })).html).toContain("Signing in with a phone number is not open yet.");
+    expect((await app.press("code", { code: "123456" })).html).toContain("Signing in by phone is switched off right now.");
     expect(carrier.verificationCodes.length).toBe(sent);
     expect((await app.tool("bluebox_info")).more.capabilities).toMatchObject({ phone_sms_auth: false });
   });
 
-  test("keeps the phone way safe for the day it opens: the stop switch, closed sign-ups, the yes and a limit for each network", async () => {
-    const send = (ip: string, phone: string) => codeOf(sendPhoneCode(askedFrom(ip), phone, undefined));
-    await db("UPDATE desk SET stopped = 1").run();
+  test("keeps the phone way safe once it is open: the stop switch, closed sign-ups, the yes, a limit for each network and texts kept for people with an account", async () => {
+    const send = (ip: string, phone: string) => codeOf(sendPhoneCode(askedFrom(ip), { phone }));
+    expect(await send("198.51.100.1", "+14155550173")).toBe("NOT_OPEN");
+    await db("UPDATE desk SET phone_sign_in_open = 1, stopped = 1").run();
     expect(await send("198.51.100.1", "+14155550173")).toBe("STOPPED");
     await db("UPDATE desk SET stopped = 0, signups_open = 0").run();
-    const { challengeId } = await run(sendPhoneCode(askedFrom("198.51.100.1"), "+14155550173", undefined));
+    const { challengeId } = await run(sendPhoneCode(askedFrom("198.51.100.1"), { phone: "+14155550173" }));
     const code = carrier.verificationCodes.at(-1)?.code ?? "";
     const asked = askedFrom("198.51.100.1");
-    expect(await codeOf(tryPhoneCode(asked, challengeId, code, CLOUD_WORDS_VERSION))).toBe("NOT_OPEN");
+    const enter = (agreed?: number) => codeOf(tryPhoneCode(asked, { challengeId, code, ...(agreed === undefined ? {} : { agreed }) }));
+    expect(await enter(CLOUD_WORDS_VERSION)).toBe("NOT_OPEN");
     await db("UPDATE desk SET signups_open = 1").run();
-    expect(await codeOf(tryPhoneCode(asked, challengeId, code, 1))).toBe("MUST_AGREE");
+    for (const agreed of [undefined, 1]) expect(await enter(agreed)).toBe("MUST_AGREE");
     expect(await count("accounts", "phone_hash IS NOT NULL")).toBe(0);
-    expect(await codeOf(tryPhoneCode(asked, challengeId, code, CLOUD_WORDS_VERSION))).toBe("done");
+    expect(await enter(CLOUD_WORDS_VERSION)).toBe("done");
+
     await db("UPDATE tries SET count = 100000 WHERE what LIKE 'phone-network:%'").run();
     expect(await send("198.51.100.1", "+14155550174")).toBe("TOO_OFTEN");
     expect(await send("198.51.100.2", "+14155550174")).toBe("done");
+
+    await db("UPDATE cloud_call_rate_limits SET count = ? WHERE scope = 'global-sms-otp-day'", GLOBAL_SMS_OTP_PER_DAY - SMS_OTP_KEPT_FOR_ACCOUNTS).run();
+    expect(await send("198.51.100.3", "+14155550175")).toBe("TOO_OFTEN");
+    expect(await send("198.51.100.3", "+14155550173")).toBe("done");
+    await db("UPDATE cloud_call_rate_limits SET count = ? WHERE scope = 'global-sms-otp-day'", GLOBAL_SMS_OTP_PER_DAY).run();
+    expect(await send("198.51.100.4", "+14155550173")).toBe("TOO_OFTEN");
+    await db("UPDATE desk SET phone_sign_in_open = 0").run();
   });
 
   test("shows the robot check where one is set up, and signs in only with its answer", async () => {
@@ -334,14 +361,14 @@ describe("What an AI app may do while calls are closed", () => {
     const greeting = String((await app.rpc("initialize")).result.instructions);
     const info = await app.tool("bluebox_info");
     for (const text of [greeting, info.text]) {
-      expect(text).toContain("It makes no phone calls from here.");
-      expect(text).not.toMatch(/real phone calls|finds|\$\s?\d|free|soon|Canada/i);
+      expect(text).toContain("Calls without a Mac are switched off right now.");
+      expect(text).not.toMatch(/real phone calls|finds|\$\s?\d|free|soon|yet|Canada/i);
     }
     expect(JSON.stringify(tools)).not.toMatch(/phone call|Canada|\$\s?\d|first call|top.?up/i);
     for (const token of ["", app.token]) {
       for (const name of ["bluebox_call_start", "bluebox_call_end", "bluebox_call_dtmf"]) {
         const said = await app.tool(name, name === "bluebox_call_start" ? { to: "+14155550188", task: "Ask for a table." } : { call_id: "call_1", ...(name === "bluebox_call_dtmf" ? { digits: "1" } : {}) }, token);
-        expect([said.status, said.isError, said.more.error]).toEqual([200, true, "NOT_OPEN"]);
+        expect([said.status, said.isError, said.more.error, said.text]).toEqual([200, true, "NOT_OPEN", "Calls without a Mac are switched off right now. Nothing was called and nothing was charged."]);
       }
     }
     expect(Object.keys((await app.tool("bluebox_balance")).more)).toEqual(["left_micros", "left_usd", "plan", "paid_until"]);
@@ -357,7 +384,7 @@ describe("What an AI app may do while calls are closed", () => {
   test("finds a number only for a signed-in person with a plan, within the same limits as everywhere else", async () => {
     const luigi = { words: "Luigi's", place: "Harborview, OH" };
     expect((await app.tool("find_business_number", luigi, "")).more.error).toBe("NOT_OPEN");
-    for (const statement of [...unstable_splitSqlQuery(fs.readFileSync(PLACES, "utf8")), ...pretendPlaces()]) await cloud.env.PLACES?.prepare(statement).run();
+    await loadPlaces(cloud);
     expect(JSON.stringify((await app.rpc("tools/list")).result)).toContain("find_business_number");
     expect((await app.tool("bluebox_info")).text).toContain("It finds the phone numbers of US businesses.");
 
@@ -412,32 +439,144 @@ describe("What an AI app may do while calls are closed", () => {
   });
 });
 
+describe("Signing out on every device", () => {
+  test("ends every AI app of this account, and of nobody else", async () => {
+    const [mine, theirs] = [new Assistant(cloud), new Assistant(cloud, { address: "203.0.113.60" })];
+    await mine.connect(mail, "emma@example.com");
+    await theirs.connect(mail, "finn@example.com");
+    const cookie = `${SESSION_COOKIE}=${mine.cookies.get(SESSION_COOKIE) ?? ""}`;
+    const out = await cloud.fetch("/api/cloud/sessions/all", { method: "DELETE", headers: { cookie, "x-bluebox": "1", origin: PUBLIC_URL } });
+    expect(out.status).toBe(200);
+    expect((await mine.tool("bluebox_balance")).status).toBe(401);
+    expect((await words(await mine.renew())).error).toBe("invalid_grant");
+    expect((await theirs.tool("bluebox_balance")).status).toBe(200);
+  });
+});
+
+describe("The description of the API", () => {
+  test("names no call and no number while calls are closed", async () => {
+    const { info, paths, components } = await readDescription(cloud);
+    expect(Object.keys(paths)).toEqual(["/v1/health", "/v1/left", "/v1/voices", "/v1/audio/speech", "/tts/bytes", "/v1/audio/transcriptions", "/v1/chat/completions", "/v1/find"]);
+    expect(Object.keys(components.schemas)).toEqual(["Error"]);
+    expect(info.description).toMatch(/^Turn text into speech/);
+    expect(components.securitySchemes.bearerAuth.description).toContain("`bbx_key_...`");
+  });
+});
+
 describe("What an AI app may do once calls are open", () => {
-  test("offers the calls with true words and hints, to US numbers and with a task of at most 500 letters", async () => {
-    const open = await startCloud({ CLOUD_CALLS_ENABLED: "1", CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com", ...carrier.envVars() });
-    try {
-      await open.env.DB.prepare("UPDATE desk SET signups_open = 1, calls_open = 1").run();
-      const app = new Assistant(open);
-      const consent = await app.connect(mail, "dora@example.com");
-      expect(consent.html).toContain("Place, control, and hang up Bluebox Cloud phone calls on your behalf");
-      const { tools } = (await app.rpc("tools/list")).result as {
-        readonly tools: readonly { readonly name: string; readonly title: string; readonly description: string; readonly annotations: Readonly<Record<string, unknown>> }[];
-      };
-      expect(tools).toHaveLength(10);
-      const reads = new Set(["bluebox_info", "bluebox_balance", "bluebox_voices", "bluebox_call_status", "bluebox_numbers_list", "bluebox_recent_calls"]);
-      const reachesPeople = new Set(["bluebox_call_start", "bluebox_call_dtmf", "bluebox_call_end"]);
-      for (const { name, title, annotations } of tools) {
-        expect(title.length).toBeGreaterThan(0);
-        expect(annotations, name).toMatchObject({ title, readOnlyHint: reads.has(name), destructiveHint: reachesPeople.has(name), openWorldHint: reachesPeople.has(name) });
-      }
-      expect(JSON.stringify(tools)).not.toMatch(/Canada|first call|\$\s?\d/i);
-      expect(String((await app.rpc("initialize")).result.instructions)).toContain("It calls ordinary US phone numbers for the person");
-      const start = (task: string) => app.tool("bluebox_call_start", { to: "+14155550188", task });
-      expect((await start("a".repeat(501))).more.error).toBe("BAD_REQUEST");
-      const said = await start("a".repeat(500));
-      expect([said.more.error, said.text]).toEqual(["NO_PLAN", "This needs a Bluebox account with an open plan. The website is https://blueboxphone.com."]);
-    } finally {
-      await open.close();
-    }
+  const SOLD_OR_WRONG = /i am an ai|never opens|canada|first call|free|\$\s?\d|top.?up|subscri|soon|not open|switched off/i;
+  let voices: FakeCartesia;
+  let open: RunningCloud;
+  let app: Assistant;
+  let accountId: string;
+
+  beforeAll(async () => {
+    voices = await startCartesia();
+    open = await startCloud({
+      CLOUD_MAIL_API: mail.url,
+      CLOUD_MAIL_FROM: "codes@example.com",
+      CLOUD_NEVER_KEY: "test-never-key-".repeat(3),
+      CLOUD_FIND_KIND: "overture",
+      ...cartesiaVars(voices),
+      ...carrier.envVars(),
+    });
+    await open.env.DB.prepare("UPDATE desk SET signups_open = 1, speaking_open = 1, calls_open = 1, day_limit = 500000000").run();
+    await loadPlaces(open);
+    app = new Assistant(open);
+    const consent = await app.connect(mail, "dora@example.com");
+    expect(consent.html).toContain("Place, control, and hang up Bluebox Cloud phone calls on your behalf");
+    accountId = (await open.env.DB.prepare("SELECT id FROM accounts WHERE email = 'dora@example.com'").first<{ readonly id: string }>())?.id ?? "";
   }, 60_000);
+
+  afterAll(() => Promise.all([open.close(), voices.close()]));
+
+  test("offers every tool with a title, true hints and true words, and sells nothing", async () => {
+    const { tools } = (await app.rpc("tools/list")).result as {
+      readonly tools: readonly { readonly name: string; readonly title: string; readonly description: string; readonly annotations: Readonly<Record<string, unknown>> }[];
+    };
+    const [reads, changes, reachesPeople] = [
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    ];
+    const hints = {
+      bluebox_info: reads,
+      find_business_number: { ...reads, openWorldHint: true },
+      bluebox_balance: reads,
+      bluebox_voices: reads,
+      bluebox_speak: changes,
+      bluebox_call_start: reachesPeople,
+      bluebox_call_status: reads,
+      bluebox_call_dtmf: reachesPeople,
+      bluebox_call_end: { ...reachesPeople, idempotentHint: true },
+      bluebox_numbers_list: reads,
+      bluebox_recent_calls: reads,
+    };
+    expect(Object.fromEntries(tools.map(({ name, annotations: { title: _title, ...annotations } }) => [name, annotations]))).toEqual(hints);
+    for (const { title, annotations } of tools) expect([title.length > 0, annotations.title]).toEqual([true, title]);
+    const greeting = String((await app.rpc("initialize")).result.instructions);
+    const info = await app.tool("bluebox_info");
+    for (const text of [JSON.stringify(tools), greeting, JSON.stringify(info)]) expect(text).not.toMatch(SOLD_OR_WRONG);
+    for (const text of [greeting, info.text]) expect(text).toContain("It calls ordinary US phone numbers for the person, paid from the balance of their plan.");
+    expect(info.more).toMatchObject({ capabilities: { voice: true, find: true, cloud_calls: true }, rules: expect.arrayContaining(["It says for whom it calls, and it says that it is an AI when asked."]) as unknown });
+  });
+
+  test("calls a US number for a person with a plan and a number of their own, and every tool answers in plain words", async () => {
+    const start = (more: Readonly<Record<string, unknown>> = {}) => app.tool("bluebox_call_start", { to: "+14155550188", task: "Ask for a table for two.", caller_name: "Dora", ...more });
+    const refused = async (more: Readonly<Record<string, unknown>> = {}) => {
+      const { isError, more: answer, text } = await start(more);
+      expect(isError).toBe(true);
+      expect(text).not.toMatch(SOLD_OR_WRONG);
+      return [answer.error, text];
+    };
+    expect(await refused({ task: "a".repeat(501) })).toEqual(["BAD_REQUEST", "The task can be at most 500 letters long."]);
+    expect(await refused({ task: "a".repeat(500) })).toEqual(["NO_PLAN", "This needs a Bluebox account with an open plan. The website is https://blueboxphone.com."]);
+    await givePlan(open, accountId);
+    await giveMoney(open, accountId);
+    expect(await refused({ to: "+14165550188" })).toEqual(["BAD_REQUEST", "Bluebox can only call ordinary US phone numbers."]);
+    expect((await refused())[0]).toBe("CALLER_ID_REQUIRED");
+    await open.env.DB.prepare(
+      `INSERT INTO cloud_phone_numbers (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+       VALUES ('num_dora', ?, '+14155550166', 'verified_caller_id', 'telnyx', NULL, 0, 'active', 0, 1, 0, 1, 1)`,
+    )
+      .bind(accountId)
+      .run();
+    expect((await app.tool("bluebox_numbers_list")).more).toEqual({ numbers: [{ id: "num_dora", e164: "+14155550166", kind: "verified_caller_id", can_call: true, can_answer: false, is_default: false }] });
+    expect(JSON.stringify((await app.tool("find_business_number", { words: "Luigi's", place: "Harborview, OH" })).more)).toContain(LUIGI);
+    const voice = ((await app.tool("bluebox_voices")).more.voices as readonly { readonly id: string }[])[0]?.id;
+    expect((await app.tool("bluebox_speak", { text: "Hello", voice })).more).toMatchObject({ ok: true, mime_type: "audio/wav" });
+
+    const started = await start({ voice });
+    const call = { call_id: started.more.call_id };
+    expect(started.more).toEqual({ ...call, status: "ringing", from: "+14155550166", to: "+14155550188" });
+    expect((await refused())[0]).toBe("BUSY");
+    expect((await app.tool("bluebox_call_dtmf", { ...call, digits: "2#" })).isError).toBe(false);
+    expect((await app.tool("bluebox_call_status", call)).more).toMatchObject({ ...call, status: "ringing", to: "+14155550188" });
+    expect((await app.tool("bluebox_balance")).text).toMatch(/^Balance: \$\d+\.\d\d\. Plan: Bluebox\. That is about \d+ call minutes\. Active calls: 1 outbound, 0 inbound\.$/);
+    expect((await app.tool("bluebox_call_end", call)).text).toBe(`Hung up call ${String(call.call_id)}.`);
+    expect((await app.tool("bluebox_recent_calls")).more.calls).toMatchObject([{ ...call, direction: "outbound" }]);
+  });
+
+  test("finds every call and number of the API described as it really answers", async () => {
+    await open.env.DB.prepare("INSERT OR IGNORE INTO projects (id, account_id, name, created_at) VALUES ('prj_dora', ?, 'Mine', 1)").bind(accountId).run();
+    const key = await run(addKey(open.env.DB, "prj_dora", "Robot", now()));
+    const headers = { authorization: `Bearer ${key}` };
+    const { info, paths, components } = await readDescription(open);
+    expect(info.description).toMatch(/^Call US phone numbers, turn text into speech/);
+    expect(JSON.stringify({ info, paths })).not.toMatch(/i am an ai|canada|soon|CLOUD_|dark/i);
+    expect(Object.keys(paths).filter((path) => /calls|numbers/.test(path))).toEqual(["/v1/calls", "/v1/calls/{id}", "/v1/calls/{id}/dtmf", "/v1/calls/{id}/end", "/v1/numbers", "/v1/numbers/dedicated", "/v1/numbers/{id}"]);
+    const described = (name: "CloudCall" | "PhoneNumber", answer: unknown) => {
+      const { required, properties } = components.schemas[name] as { readonly required: readonly string[]; readonly properties: Readonly<Record<string, unknown>> };
+      const names = Object.keys(answer as object);
+      expect(names.filter((each) => !(each in properties)), name).toEqual([]);
+      expect(required.filter((each) => !names.includes(each)), name).toEqual([]);
+    };
+    const get = async (address: string) => (await open.fetch(address, { headers })).json() as Promise<Readonly<Record<string, readonly unknown[]>>>;
+    const { calls: [call] = [] } = await get("/v1/calls");
+    described("CloudCall", call);
+    described("CloudCall", await get(`/v1/calls/${(call as { readonly id: string }).id}`));
+    described("PhoneNumber", (await get("/v1/numbers")).numbers?.[0]);
+    const tooLong = await open.fetch("/v1/calls", { method: "POST", headers, body: JSON.stringify({ to: "+14155550188", task: "a".repeat(501) }) });
+    expect([tooLong.status, (await words(tooLong)).message]).toEqual([400, "The task can be at most 500 letters long."]);
+  });
 });

@@ -117,13 +117,13 @@ function GatedScreen() {
       <section aria-label="Cloud calls status" data-ph="step">
         <div data-ph="middle">
           <h1 data-ph="big">
-            Not open yet.
+            Switched off.
             <Handset />
           </h1>
         </div>
         <div data-ph="foot">
           <div data-ph="small">
-            <p>Calls without a Mac are not open yet. Today Bluebox places calls through a Mac and an iPhone.</p>
+            <p>Calls without a Mac are switched off right now. Calls through a Mac and an iPhone work.</p>
           </div>
           <div data-ph="key">
             <LinkButton href="/get" strong size="lg">

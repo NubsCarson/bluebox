@@ -27,7 +27,7 @@ import {
 import { hold, readWallet, recordPayment, setWallet } from "../src/money/wallet.vibe";
 import { setNever } from "../src/never/never.vibe";
 import { addUpBooks } from "../src/watch/money.vibe";
-import { OWNER_EMAIL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
+import { OWNER_EMAIL, PUBLIC_URL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
 import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
 import { cartesiaVars, startCartesia, type FakeCartesia } from "./fake-cartesia.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
@@ -584,6 +584,59 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
     const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
     expect(booksAlert).toBeNull();
   });
+
+  test("charges no rented number and takes none away while calls are closed, and charges once when they open again", async () => {
+    const { headers } = await setupPaidAccount("acc_closed_rent", "closedrent@example.com", { item: "TopUp10", withPlan: true });
+    const rented = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, { method: "POST", headers, body: JSON.stringify({ areaCode: "415" }) });
+    const { number } = (await rented.json()) as { readonly number: { readonly id: string } };
+    const read = () => cloud.env.DB.prepare("SELECT next_bill_at AS dueAt, grace_until AS grace, status FROM cloud_phone_numbers WHERE id = ?").bind(number.id).first<{ readonly dueAt: number; readonly grace: number | null; readonly status: string }>();
+    const leftNow = async () => left(await run(readWallet(cloud.env.DB, "acc_closed_rent")));
+    const dueAt = (await read())?.dueAt ?? 0;
+    const muchLater = dueAt + 100 * 86_400;
+    await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_closed_rent'").bind(muchLater + 86_400).run();
+    await cloud.env.DB.prepare("UPDATE cloud_phone_numbers SET grace_until = ?, warned_at = ? WHERE id = ?").bind(dueAt + 7 * 86_400, dueAt, number.id).run();
+    const paid = await leftNow();
+    for (const closed of ["calls_open = 0", "stopped = 1"]) {
+      await cloud.env.DB.prepare(`UPDATE desk SET ${closed}`).run();
+      expect(await run(billAndReleaseDedicatedNumbers(cloud.env, muchLater))).toEqual({ renewed: 0, warned: 0, released: 0 });
+      await cloud.env.DB.prepare("UPDATE desk SET calls_open = 1, stopped = 0").run();
+      expect([await leftNow(), await read()]).toEqual([paid, { dueAt, grace: null, status: "active" }]);
+    }
+    await run(billAndReleaseDedicatedNumbers(cloud.env, muchLater));
+    await run(billAndReleaseDedicatedNumbers(cloud.env, muchLater + 10));
+    expect([await leftNow(), await read()]).toEqual([paid - 1_000_000, { dueAt: muchLater + NUMBER_BILL_CYCLE_SECONDS, grace: null, status: "active" }]);
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0 WHERE id = 1").bind(Math.floor(NOW / 86_400)).run();
+  });
+
+  test("a running call can be hung up and its end message counts, also after the whole service was switched off for calls", async () => {
+    const off = await startCloud({ ...carrier.envVars(), CLOUD_CALLS_ENABLED: "0", CLOUD_NEVER_KEY: NEVER_KEY });
+    try {
+      await addAccount(off.env, "acc_off", "off@example.com");
+      await off.env.DB.prepare("INSERT INTO projects (id, account_id, name, created_at) VALUES ('prj_off', 'acc_off', 'Mine', 1)").run();
+      const key = await run(addKey(off.env.DB, "prj_off", "Robot", NOW));
+      const cookie = await signIn(off.env, "acc_off", "tok_off");
+      for (const id of ["call_page", "call_key", "call_message"]) {
+        await off.env.DB.prepare(
+          `INSERT INTO cloud_calls (id, account_id, direction, carrier, from_number, to_number, caller_name, task, voice, status, secret_hash, carrier_call_id, reserved_micros, max_seconds, day, created_at)
+           VALUES (?1, 'acc_off', 'outbound', 'telnyx', '+14155550166', '+14155550188', '', 'Ask', 'ready', 'talking', 'x', ?1, 0, 600, 1, ?2)`,
+        )
+          .bind(id, NOW)
+          .run();
+      }
+      const ofPage = await off.fetch("/api/cloud/calls/call_page/end", { method: "POST", headers: { ...cookie, "x-bluebox": "1", origin: PUBLIC_URL } });
+      const ofKey = await off.fetch("/v1/calls/call_key/end", { method: "POST", headers: { authorization: `Bearer ${key}` } });
+      expect([ofPage.status, ofKey.status]).toEqual([200, 200]);
+      expect(carrier.hungUp.map(({ carrierCallId }) => carrierCallId)).toEqual(expect.arrayContaining(["call_page", "call_key"]));
+      const at = Math.floor(Date.now() / 1000);
+      const body = JSON.stringify({ data: { event_type: "call.hangup", payload: { call_control_id: "call_message", duration_secs: 60, hangup_cause: "normal_clearing" } } });
+      const message = await off.fetch("/carrier/status/telnyx/call_message", { method: "POST", headers: { "content-type": "application/json", ...carrier.signTelnyx(body, at) }, body });
+      expect(message.status).toBe(204);
+      const dialed = await off.fetch("/v1/calls", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ to: "+14155550188", task: "Ask" }) });
+      expect([dialed.status, ((await dialed.json()) as { readonly message: string }).message]).toEqual([503, "Calls without a Mac are switched off right now."]);
+    } finally {
+      await off.close();
+    }
+  }, 30_000);
 
   test("tidyCloudCalls refunds stale ringing calls ($0) while settling stale talking calls for active duration on desk.day_total + wallet, and reconciles any orphan settled ledger row idempotently", async () => {
     await setupPaidAccount("acc_stale_talk", "staletalk@example.com", {

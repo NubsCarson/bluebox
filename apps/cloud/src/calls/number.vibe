@@ -25,7 +25,9 @@ import {
   selectCarrier,
   type CarrierKind,
 } from "./carrier.vibe"
+import { isCloudCallsOpen } from "./book.vibe"
 import { newCallId, newVerificationCode, sameText, stopRoom } from "./outside.ts"
+import { CALLS_ARE_OFF } from "./policy.ts"
 
 const ABROAD_AREAS: readonly string[] = [
   "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849",
@@ -46,6 +48,7 @@ export const DEDICATED_NUMBER_PRICE_MICROS = 1_000_000
 export const NUMBER_BILL_CYCLE_SECONDS = 30 * DAY_SECONDS
 export const NUMBER_GRACE_SECONDS = 7 * DAY_SECONDS
 export const GLOBAL_SMS_OTP_PER_DAY = 100
+export const SMS_OTP_KEPT_FOR_ACCOUNTS = 20
 export const SMS_OTP_PER_PHONE_HOUR = 3
 export const SMS_OTP_PER_PHONE_DAY = 5
 
@@ -80,7 +83,7 @@ effect function consumeOtpBucket(
   return updated !== null
 }
 
-export effect function enforceGlobalAndPhoneSmsOtpCaps(db: D1Database, e164: string, now: number): void!Refused {
+export effect function enforceGlobalAndPhoneSmsOtpCaps(db: D1Database, e164: string, now: number, hasAccount: boolean): void!Refused {
   const desk = try readDesk(db)
   if (desk.stopped) {
     throw new Refused({ code: "STOPPED" })
@@ -91,7 +94,7 @@ export effect function enforceGlobalAndPhoneSmsOtpCaps(db: D1Database, e164: str
   if (!(try consumeOtpBucket(db, "sms-otp-phone-day", e164, DAY_SECONDS, now, SMS_OTP_PER_PHONE_DAY))) {
     throw new Refused({ code: "TOO_OFTEN", why: "Daily SMS code limit reached for this number. Try again tomorrow." })
   }
-  if (!(try consumeOtpBucket(db, "global-sms-otp-day", "everybody", DAY_SECONDS, now, GLOBAL_SMS_OTP_PER_DAY))) {
+  if (!(try consumeOtpBucket(db, "global-sms-otp-day", "everybody", DAY_SECONDS, now, GLOBAL_SMS_OTP_PER_DAY - (hasAccount ? 0 : SMS_OTP_KEPT_FOR_ACCOUNTS)))) {
     throw new Refused({ code: "TOO_OFTEN", why: "Daily verification SMS limit reached for the service. Try again tomorrow." })
   }
 }
@@ -282,7 +285,7 @@ export effect function startCallerIdVerification(
     throw new Refused({ code: "STOPPED" })
   }
   if (!desk.callsOpen) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   try workingWallet(env.DB, accountId)
   const dialed = readNumber(rawNumber)
@@ -291,7 +294,7 @@ export effect function startCallerIdVerification(
   }
   const carrier = selectCarrier(env)
   if (carrier === undefined) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   const recent = try one<{ readonly total: number }>(
     env.DB,
@@ -302,7 +305,7 @@ export effect function startCallerIdVerification(
   if ((recent?.total ?? 0) >= MAX_VERIFICATIONS_PER_HOUR) {
     throw new Refused({ code: "TOO_OFTEN", why: "Too many caller ID verification codes requested in the last hour." })
   }
-  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now)
+  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now, true)
   const verificationId = `ver_${newCallId()}`
   const code = newVerificationCode()
   const codeHash = sha256Hex(`${verificationId}:${code}`)
@@ -417,7 +420,7 @@ export effect function provisionDedicatedNumber(
     throw new Refused({ code: "STOPPED" })
   }
   if (!desk.callsOpen) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   try workingWallet(env.DB, accountId)
   const plan = try readPlan(env.DB, accountId, now)
@@ -426,7 +429,7 @@ export effect function provisionDedicatedNumber(
   }
   const carrier = selectCarrier(env, options.carrier)
   if (carrier === undefined) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   const owned = try one<{ readonly total: number }>(
     env.DB,
@@ -742,8 +745,10 @@ export effect function billAndReleaseDedicatedNumbers(
     }
   }
 
-  const desk = try readDesk(env.DB)
-  if (desk.stopped) {
+  if (!(try isCloudCallsOpen(env))) {
+    try together(env.DB, [
+      sql(env.DB, "UPDATE cloud_phone_numbers SET grace_until = NULL, warned_at = NULL WHERE kind = 'dedicated_bluebox' AND status = 'active' AND grace_until IS NOT NULL"),
+    ])
     return { renewed, warned, released }
   }
   const due = try many<DueNumberRow>(

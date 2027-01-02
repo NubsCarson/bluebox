@@ -3,10 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { CLOUD_WORDS_VERSION } from "@bluebox/core";
 import { addKey } from "../src/access/account.vibe";
 import { pkceS256 } from "../src/mcp/crypto.ts";
-import { setAuthRequestAccount } from "../src/mcp/oauth-store.vibe";
-import { sendPhoneCode, tryPhoneCode } from "../src/mcp/phone.vibe";
 import { recordPayment } from "../src/money/wallet.vibe";
-import { PUBLIC_URL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
+import { PUBLIC_URL, addAccount, run, startCloud, type RunningCloud } from "./cloud.ts";
 import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
 import { cartesiaVars, startCartesia, type FakeCartesia } from "./fake-cartesia.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
@@ -638,18 +636,33 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     expect(((await phoneSubmit.json()) as { readonly error: string }).error).toBe("NOT_OPEN");
     expect(carrier.verificationCodes.length).toBe(smsBefore);
 
-    const url = new URL("/oauth/authorize/phone", PUBLIC_URL);
-    const asked = { request: new Request(url), url, env: cloud.env, params: {}, now: Math.floor(Date.now() / 1000), later: () => undefined };
-    const { challengeId } = await run(sendPhoneCode(asked, "(415) 555-0172", undefined));
+    await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 1 WHERE id = 1").run();
+    const openPhone = await formPost(
+      "/oauth/authorize/phone",
+      { req: reqId, csrf, phone: "(415) 555-0172" },
+      [`__Host-bbx-oauth=${browserCookie}`],
+    );
+    expect(openPhone.status).toBe(200);
     expect(carrier.verificationCodes.length).toBe(smsBefore + 1);
     const otp = carrier.verificationCodes.at(-1)?.code ?? "";
     expect(otp).toMatch(/^\d{6}$/);
-    expect(await codeOf(tryPhoneCode(asked, challengeId, otp))).toBe("MUST_AGREE");
-    expect(await cloud.env.DB.prepare("SELECT 1 FROM accounts WHERE phone_hash IS NOT NULL").first()).toBeNull();
-    const accountId = await run(tryPhoneCode(asked, challengeId, otp, CLOUD_WORDS_VERSION));
-    await run(setAuthRequestAccount(cloud.env.DB, reqId, accountId));
-    const sessionCookie = "phone-person";
-    await signIn(cloud.env, accountId, sessionCookie);
+
+    const noYesYet = await formPost(
+      "/oauth/authorize/code",
+      { req: reqId, csrf, code: otp },
+      [`__Host-bbx-oauth=${browserCookie}`],
+    );
+    expect(extractCookie(noYesYet, "__Host-bluebox")).toBe("");
+    expect(await noYesYet.text()).toContain("I am 18 or older and I agree to the terms and the privacy page.");
+    const codeRes = await formPost(
+      "/oauth/authorize/code",
+      { req: reqId, csrf, code: otp, agreed: String(CLOUD_WORDS_VERSION) },
+      [`__Host-bbx-oauth=${browserCookie}`],
+    );
+    await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 0 WHERE id = 1").run();
+    expect(codeRes.status).toBe(200);
+    const sessionCookie = extractCookie(codeRes, "__Host-bluebox");
+    expect(sessionCookie).not.toBe("");
 
     const approveRes = await formPost(
       "/oauth/authorize/consent",

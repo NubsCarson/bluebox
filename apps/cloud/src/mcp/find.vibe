@@ -1,30 +1,16 @@
 // spec/cloud/find.md, "Story: Find a business's number"
-import { Plans, type FindView } from "@bluebox/core"
-import { mayFind } from "../../gen/cloud__find.ts"
-import { giveBack, hasRoom } from "../access/tries.vibe"
-import type { Env } from "../env.vibe"
-import { helpNeeded, says911, type Help } from "../find/emergency.ts"
+import type { FindView } from "@bluebox/core"
+import { CALL_FOR_HELP, FINDING_IS_OFF, lookUp } from "../find/calls.vibe"
+import { helpNeeded, says911 } from "../find/emergency.ts"
 import type { Asks } from "../find/place-list.ts"
-import { dateOfReadySource, look } from "../find/source.ts"
-import { withoutHere } from "../find/wanted.ts"
-import { saysSomething } from "../find/words.ts"
+import { dateOfReadySource } from "../find/source.ts"
 import { Refused, type Asked } from "../http.vibe"
-import { mustWork, readDesk, type DeskRow } from "../money/gate.vibe"
+import { readDesk, type DeskRow } from "../money/gate.vibe"
 import { standingOfPerson } from "../money/standing.vibe"
 import { hasVoiceService } from "../speech/voice-service.ts"
 
-const LONGEST_LOOK = "7 seconds"
-const EVERYBODY = "everybody"
 const MOST_LETTERS = 200
 const TEST_LINE_OF_911 = /\b933\b/
-export const FINDING_CLOSED = "Finding numbers is not open here yet. Look the number up another way."
-const TOO_MANY = "This account has used its look-ups for today. They start again at midnight UTC."
-const TOO_MANY_TOGETHER = "No more numbers can be looked up today. They start again at midnight UTC."
-const NO_ANSWER = "The search did not answer. Try again, or look the number up another way."
-const CALL_FOR_HELP: Readonly<Record<Help, string>> = {
-  Emergency: "Bluebox never looks up emergency numbers. Call 911 yourself right now.",
-  Crisis: "Call or text 988 directly for crisis support, or 911 in an emergency. Bluebox cannot make emergency calls.",
-}
 
 export function readAsks(args: Readonly<Record<string, unknown>>): Asks {
   const textOf = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, MOST_LETTERS) : "")
@@ -37,65 +23,22 @@ export function helpFirst({ words, place }: Asks): string | undefined {
   return help === undefined ? undefined : CALL_FOR_HELP[help]
 }
 
-effect function readyList(env: Env, now: number): string!Refused {
-  const listedOn = tryPromise(() => dateOfReadySource(env, now)) catch () => undefined
-  if (listedOn === undefined) {
-    throw new Refused({ code: "NOT_OPEN", why: FINDING_CLOSED })
-  }
-  return listedOn
-}
-
-effect function mustBeOpen(env: Env, desk: DeskRow): void!Refused {
+effect function mustBeOpen({ env }: Asked, desk: DeskRow): void!Refused {
   if (desk.stopped) {
     throw new Refused({ code: "STOPPED" })
   }
   if (!desk.speakingOpen || !hasVoiceService(env)) {
-    throw new Refused({ code: "NOT_OPEN", why: FINDING_CLOSED })
+    throw new Refused({ code: "NOT_OPEN", why: FINDING_IS_OFF })
   }
 }
 
-export effect function findingIsOpen({ env, now }: Asked): boolean!! {
-  const asks = effect {
-    try mustBeOpen(env, try readDesk(env.DB))
-    try readyList(env, now)
-    return true
-  }
-  return asks catch () => false
+export effect function findingIsOpen(asked: Asked): boolean!! {
+  const { env, now } = asked
+  const isOpen = (mustBeOpen(asked, try readDesk(env.DB)) |> Effect.as(%, true)) catch () => false
+  return isOpen && (tryPromise(() => dateOfReadySource(env, now)) catch () => undefined) !== undefined
 }
 
 // spec/cloud/find.md, "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day"
-export effect function findForAccount({ env, now }: Asked, accountId: string, asks: Asks): FindView!Refused {
-  const { DB: db } = env
-  const { known, plan } = try standingOfPerson(db, accountId, (desk) => mustBeOpen(env, desk), now)
-  const listedOn = try readyList(env, now)
-  try mustWork(known.wallet)
-  if (!mayFind(plan.open, plan.item === null ? 0 : Plans.voicesIncluded(plan.item), false)) {
-    throw new Refused({ code: "NO_PLAN" })
-  }
-  if (!saysSomething(withoutHere(asks.words))) {
-    throw new Refused({ code: "BAD_REQUEST", why: 'Provide "words" with the business name to look up.' })
-  }
-  if (!(try hasRoom(db, "wish-day", accountId, now)) || !(try hasRoom(db, "find-day", accountId, now))) {
-    throw new Refused({ code: "TOO_OFTEN", why: TOO_MANY })
-  }
-  if (!(try hasRoom(db, "find-house", EVERYBODY, now))) {
-    try giveBack(db, "find-day", accountId, now)
-    throw new Refused({ code: "HOUSE_LIMIT", why: TOO_MANY_TOGETHER })
-  }
-  const doNotCount = effect () => {
-    try giveBack(db, "find-day", accountId, now)
-    try giveBack(db, "find-house", EVERYBODY, now)
-  }
-  const view = (tryPromise(() => look(env, asks, listedOn)) |> timeout(%, LONGEST_LOOK)) catch effect () => {
-    try doNotCount()
-    throw new Refused({ code: "PROVIDER_FAILED", why: NO_ANSWER })
-  }
-  if (typeof view === "string") {
-    try doNotCount()
-    throw new Refused({ code: "NOT_ALLOWED", why: CALL_FOR_HELP[view] })
-  }
-  if (view.answer === "NeedsTown" || view.answer === "UnknownTown" || view.answer === "WhichTown") {
-    try doNotCount()
-  }
-  return view
+export effect function findForAccount(asked: Asked, accountId: string, asks: Asks): FindView!Refused {
+  return try lookUp(asked, try standingOfPerson(asked.env.DB, accountId, (desk) => mustBeOpen(asked, desk), asked.now), asks, false)
 }

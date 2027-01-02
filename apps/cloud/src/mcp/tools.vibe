@@ -2,6 +2,7 @@
 import { CLOUD_REFUSALS, base64Encode } from "@bluebox/core"
 import { left } from "../../gen/cloud__money.ts"
 import { readKey } from "../access/account.vibe"
+import { phoneSignInOpen } from "../access/phone-auth.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
 import {
   getAccountCallSummary,
@@ -13,7 +14,9 @@ import {
   startOutboundCall,
 } from "../calls/book.vibe"
 import { listAccountNumbers } from "../calls/number.vibe"
+import { CALLS_ARE_OFF, MOST_TASK_LETTERS } from "../calls/policy.ts"
 import { one } from "../db.vibe"
+import { FINDING_IS_OFF } from "../find/calls.vibe"
 import { Refused, json, readBytes, type Asked } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { mayType, standingOfPerson } from "../money/standing.vibe"
@@ -26,17 +29,15 @@ import { hasVoiceService } from "../speech/voice-service.ts"
 import { voicesToUse, whoMaySpeak } from "../voices/ready.ts"
 import { voicesOpenOn } from "../voices/voices.vibe"
 import { encodeJson, formatUsd, type OAuthSurface } from "./crypto.ts"
-import { FINDING_CLOSED, findForAccount, findingIsOpen, helpFirst, readAsks } from "./find.vibe"
+import { findForAccount, findingIsOpen, helpFirst, readAsks } from "./find.vibe"
 import { scopeCovers, verifyAccessToken, type OAuthScope } from "./oauth-store.vibe"
-import { phoneSignInOpen } from "./phone.vibe"
 
 const SUPPORTED_PROTOCOLS: readonly string[] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
 const DEFAULT_PROTOCOL = "2025-03-26"
 const MAX_MCP_BYTES = 64_000
-const MOST_TASK_LETTERS = 500
 const WEBSITE = "https://blueboxphone.com"
 const FIND = "find_business_number"
-const CALLS_CLOSED = "Phone calls from here are not open right now. Nothing was called and nothing was charged."
+const CALLS_CLOSED = `${CALLS_ARE_OFF} Nothing was called and nothing was charged.`
 const FORBIDDEN_AIRGAP_KEYS: ReadonlySet<string> = new Set([
   "email",
   "phone",
@@ -93,7 +94,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "bluebox_balance",
@@ -137,7 +138,7 @@ const CALL_TOOL_DEFS: readonly McpToolDef[] = [
     name: "bluebox_call_start",
     title: "Start a Bluebox Cloud phone call",
     description:
-      "Place an outbound phone call to an ordinary US number on the user's behalf. It is paid from the balance of the user's plan, and a call that breaks on our side costs nothing. Never records audio; says who it is calling for and discloses truthfully if asked.",
+      "Call an ordinary US phone number for the user and talk with whoever picks up. It says for whom it calls, and it says that it is an AI when asked. One call at a time, for at most 10 minutes, from a number that the user set up on the website. It is paid from the balance of the user's plan, and a call that breaks on our side costs nothing. Calls are never recorded.",
     requiredScope: "bluebox:call",
     allowedArgs: ["to", "task", "caller_name", "voice", "from", "max_seconds"],
     inputSchema: {
@@ -145,10 +146,10 @@ const CALL_TOOL_DEFS: readonly McpToolDef[] = [
       required: ["to", "task"],
       properties: {
         to: { type: "string", description: "Destination US phone number in E.164 format, e.g. +14155550199" },
-        task: { type: "string", maxLength: MOST_TASK_LETTERS, description: "What to accomplish on the call in 1-2 plain sentences" },
+        task: { type: "string", maxLength: MOST_TASK_LETTERS, description: "What to get done on the call, in one or two plain sentences" },
         caller_name: { type: "string", description: "First name of the person Bluebox is calling for" },
         voice: { type: "string", description: "Optional voice id from bluebox_voices" },
-        from: { type: "string", description: "Optional verified caller ID or dedicated Bluebox number" },
+        from: { type: "string", description: "Optional: which of the user's numbers to call from, out of bluebox_numbers_list" },
         max_seconds: { type: "integer", minimum: 60, maximum: 600, description: "Max call length in seconds (60-600)" },
       },
       additionalProperties: false,
@@ -158,7 +159,7 @@ const CALL_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_call_status",
     title: "Check status & transcript of a call",
-    description: "Fetch current status, duration, charge, outcome summary, and transcript turns for a Bluebox Cloud call.",
+    description: "See how a call goes or went: its status, length, cost, result and the words of both sides. Numbers and words are deleted 7 days after the call.",
     requiredScope: "bluebox:read",
     allowedArgs: ["call_id"],
     inputSchema: {
@@ -206,8 +207,8 @@ const CALL_TOOL_DEFS: readonly McpToolDef[] = [
   },
   {
     name: "bluebox_numbers_list",
-    title: "List verified Caller IDs and Bluebox numbers",
-    description: "List the user's verified outbound Caller IDs and optional dedicated Bluebox numbers.",
+    title: "List the user's phone numbers",
+    description: "List the user's own numbers that Bluebox can call from, and the Bluebox numbers that it can also answer.",
     requiredScope: "bluebox:read",
     allowedArgs: [],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -216,7 +217,7 @@ const CALL_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_recent_calls",
     title: "List recent Bluebox Cloud calls",
-    description: "List recent inbound and outbound Bluebox Cloud calls, active concurrency counts, and outcomes.",
+    description: "List the user's latest calls, in and out, with how they ended, and how many are running now. Numbers and results are deleted 7 days after a call.",
     requiredScope: "bluebox:read",
     allowedArgs: ["limit"],
     inputSchema: {
@@ -357,7 +358,7 @@ effect function whyClosed(asked: Asked, tool: McpToolDef): (string | undefined)!
   if (CALL_TOOL_DEFS.includes(tool)) {
     return (try isCloudCallsOpen(asked.env)) ? undefined : CALLS_CLOSED
   }
-  return tool.name !== FIND || (try findingIsOpen(asked)) ? undefined : FINDING_CLOSED
+  return tool.name !== FIND || (try findingIsOpen(asked)) ? undefined : FINDING_IS_OFF
 }
 
 effect function listOpenTools(asked: Asked): readonly Readonly<Record<string, unknown>>[]!! {
@@ -384,7 +385,7 @@ function whatItDoes(findsNumbers: boolean, callsOpen: boolean): string {
     ...(findsNumbers ? ["It finds the phone numbers of US businesses."] : []),
     callsOpen
       ? "It calls ordinary US phone numbers for the person, paid from the balance of their plan."
-      : "It makes no phone calls from here. Calls over the person's own iPhone line are made by the Bluebox program on their Mac.",
+      : `${CALLS_ARE_OFF} Calls over the person's own iPhone line are made by the Bluebox program on their Mac.`,
   ].join(" ")
 }
 
@@ -411,9 +412,9 @@ effect function aboutBluebox(asked: Asked, id: unknown): Response!! {
     },
     rules: callsOpen
       ? [
-          "No call recording is ever stored.",
-          "Never opens with 'I am an AI'; states who it is calling for and discloses truthfully if asked.",
-          "Broken calls on our side cost nothing.",
+          "It says for whom it calls, and it says that it is an AI when asked.",
+          "Calls are never recorded. The words are kept as text for 7 days.",
+          "A call that breaks on our side costs nothing.",
         ]
       : [],
   }
@@ -517,9 +518,6 @@ effect function runProtectedTool(
     if (to === "" || task === "") {
       return toolRefusal(id, 'Both "to" (US E.164 phone number) and "task" are required.', "BAD_REQUEST")
     }
-    if (task.length > MOST_TASK_LETTERS) {
-      return toolRefusal(id, `"task" can be at most ${MOST_TASK_LETTERS} letters long.`, "BAD_REQUEST")
-    }
     const callerName = typeof args.caller_name === "string" ? args.caller_name.trim().slice(0, 60) : ""
     const voice = typeof args.voice === "string" && args.voice.trim() !== "" ? args.voice.trim().slice(0, 128) : undefined
     const from = typeof args.from === "string" && args.from.trim() !== "" ? args.from.trim().slice(0, 40) : undefined
@@ -543,11 +541,10 @@ effect function runProtectedTool(
     const payload = {
       call_id: started.value.callId,
       status: "ringing",
-      carrier: started.value.carrier,
       from: started.value.fromNumber,
       to: started.value.toNumber,
     }
-    return toolSuccess(id, payload, `Started call ${payload.call_id} from ${payload.from} to ${payload.to} (${payload.carrier}).`)
+    return toolSuccess(id, payload, `Started call ${payload.call_id} from ${payload.from} to ${payload.to}.`)
   }
 
   if (tool.name === "bluebox_call_status") {
@@ -599,7 +596,14 @@ effect function runProtectedTool(
   }
 
   if (tool.name === "bluebox_numbers_list") {
-    const numbers = try listAccountNumbers(env.DB, principal.accountId)
+    const numbers = (try listAccountNumbers(env.DB, principal.accountId)).map((number) => ({
+      id: number.id,
+      e164: number.e164,
+      kind: number.kind,
+      can_call: number.outboundEnabled,
+      can_answer: number.inboundEnabled,
+      is_default: number.isDefault,
+    }))
     return toolSuccess(id, { numbers }, `Found ${numbers.length} phone number(s) on your account.`)
   }
 

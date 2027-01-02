@@ -192,7 +192,7 @@ const removals = (since, has) => ({
   [THE_LINE]: "SELECT 'DELETE FROM line;' AS command",
   "voices removed": `SELECT 'UPDATE voices SET name = ' || quote(name) || ', removed_at = ' || removed_at || ', provider_gone_at = ' || quote(provider_gone_at) || ' WHERE id = ' || quote(id) || ';' AS command FROM voices WHERE removed_at >= ${since} OR provider_gone_at >= ${since}`,
   ...(has("cloud_phone_numbers") && {
-    "numbers returned": `SELECT 'UPDATE cloud_phone_numbers SET status = ' || quote(status) || ', released_at = ' || quote(released_at) || ', release_requested_at = ' || quote(release_requested_at) || ', is_default = 0, inbound_enabled = 0, outbound_enabled = 0 WHERE id = ' || quote(id) || ';' AS command FROM cloud_phone_numbers WHERE released_at >= ${since} OR release_requested_at >= ${since}`,
+    "numbers returned": `SELECT 'UPDATE cloud_phone_numbers SET status = ' || quote(status) || ', e164 = ' || quote(e164) || ', released_at = ' || quote(released_at) || ', release_requested_at = ' || quote(release_requested_at) || ', is_default = 0, inbound_enabled = 0, outbound_enabled = 0 WHERE id = ' || quote(id) || ';' AS command FROM cloud_phone_numbers WHERE released_at >= ${since} OR release_requested_at >= ${since}`,
   }),
 });
 
@@ -226,7 +226,9 @@ const AFTERWARDS = `${SIGN_EVERYBODY_OUT}
 UPDATE desk SET stopped = 1 WHERE id = 1;
 UPDATE stripe_state SET compared_day = 0 WHERE id = 1;
 UPDATE watch SET books_day = 0, looked_at = 0 WHERE id = 1;
-UPDATE projects SET name = '' WHERE account_id IN (SELECT id FROM accounts WHERE closed_at IS NOT NULL);`;
+UPDATE projects SET name = '' WHERE account_id IN (SELECT id FROM accounts WHERE closed_at IS NOT NULL);
+DELETE FROM cloud_call_turns WHERE call_id IN (SELECT cloud_calls.id FROM cloud_calls JOIN accounts ON accounts.id = account_id WHERE closed_at IS NOT NULL);
+UPDATE cloud_calls SET from_number = '', to_number = '', caller_name = '', task = '', result = '' WHERE account_id IN (SELECT id FROM accounts WHERE closed_at IS NOT NULL);`;
 
 function whatChangedSince(tools, since, where) {
   const commandsOf = (command) => askDatabase(tools, command, where).map((row) => row.command);

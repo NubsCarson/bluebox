@@ -244,6 +244,8 @@ describe("Bringing the database back", () => {
         number("num_kept", "+14155550141", before),
         number("num_returned", "+14155550142", before),
         number("num_leaving", "+14155550143", before),
+        ...["acc_ann", "acc_odd"].map((id) => `INSERT INTO cloud_calls (id, account_id, direction, carrier, from_number, to_number, caller_name, task, voice, status, secret_hash, reserved_micros, max_seconds, day, created_at) VALUES ('call_${id}', '${id}', 'outbound', 'telnyx', '+14155550141', '+14155550188', 'Ann', 'Ask', 'ready', 'done', 'x', 0, 600, 1, ${before})`),
+        ...["acc_ann", "acc_odd"].map((id) => `INSERT INTO cloud_call_turns (call_id, turn, who, words, at) VALUES ('call_${id}', 1, 'them', 'Hello', ${before})`),
       ].join(";"),
     );
     fs.rmSync(then, { recursive: true, force: true });
@@ -252,7 +254,8 @@ describe("Bringing the database back", () => {
       [
         `UPDATE mcp_oauth_grants SET revoked_at = ${later}`,
         app("app_new", later),
-        `UPDATE cloud_phone_numbers SET status = 'released', released_at = ${later} WHERE id = 'num_returned'`,
+        `UPDATE cloud_phone_numbers SET status = 'released', e164 = '', released_at = ${later} WHERE id = 'num_returned'`,
+        `UPDATE accounts SET email = NULL, closed_at = ${later} WHERE id = 'acc_odd'`,
         `UPDATE cloud_phone_numbers SET status = 'pending', release_requested_at = ${later} WHERE id = 'num_leaving'`,
         number("num_new", "+14155550142", later),
       ].join(";"),
@@ -261,11 +264,15 @@ describe("Bringing the database back", () => {
     expect(await script.restoreAt(tools(), { at: new Date((now - HOUR) * 1000).toISOString() }, placeAt("back"))).toBe(true);
     expect(rows("SELECT (SELECT COUNT(*) FROM mcp_oauth_grants) AS grants, (SELECT COUNT(*) FROM mcp_oauth_tokens) AS tokens")).toEqual([{ grants: 0, tokens: 0 }]);
     expect(rows("SELECT id FROM mcp_oauth_clients ORDER BY id")).toEqual([{ id: "app_new" }, { id: "app_then" }]);
-    expect(rows("SELECT id, status, released_at IS NOT NULL AS gone FROM cloud_phone_numbers ORDER BY id")).toEqual([
-      { id: "num_kept", status: "active", gone: 0 },
-      { id: "num_leaving", status: "pending", gone: 0 },
-      { id: "num_new", status: "active", gone: 0 },
-      { id: "num_returned", status: "released", gone: 1 },
+    expect(rows("SELECT id, status, e164 FROM cloud_phone_numbers ORDER BY id")).toEqual([
+      { id: "num_kept", status: "active", e164: "+14155550141" },
+      { id: "num_leaving", status: "pending", e164: "+14155550143" },
+      { id: "num_new", status: "active", e164: "+14155550142" },
+      { id: "num_returned", status: "released", e164: "" },
+    ]);
+    expect(rows("SELECT account_id AS id, to_number || task || caller_name AS words, (SELECT COUNT(*) FROM cloud_call_turns WHERE call_id = cloud_calls.id) AS turns FROM cloud_calls ORDER BY 1")).toEqual([
+      { id: "acc_ann", words: "+14155550188AskAnn", turns: 1 },
+      { id: "acc_odd", words: "", turns: 0 },
     ]);
     for (const line of ["numbers returned since then: 2. They stay returned.", "new AI apps that asked to connect since then: 1. They are kept.", "new phone numbers since then: 1. They are kept."]) {
       expect(said.join("\n")).toContain(line);

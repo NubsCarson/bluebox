@@ -1,6 +1,9 @@
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
 import { cleanCallerName } from "@bluebox/core";
 
+export const CALLS_ARE_OFF = "Calls without a Mac are switched off right now.";
+export const MOST_TASK_LETTERS = 500;
+
 export type CallDirection = "inbound" | "outbound";
 
 export interface CallTurn {

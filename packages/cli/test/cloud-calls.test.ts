@@ -2,7 +2,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { CLOUD_CALLS_OPENING_SOON, endCloudCall, getCloudCallStatus, isCloudCallTerminal, sendCloudCallDtmf, startCloudCall } from "../src/cloud-calls.ts";
+import { CALLS_WITHOUT_A_MAC_ARE_OFF, endCloudCall, getCloudCallStatus, isCloudCallTerminal, sendCloudCallDtmf, startCloudCall } from "../src/cloud-calls.ts";
 import { saveHostedKey } from "../src/hosted.ts";
 import { invokeCli, withTmpDir } from "./harness.ts";
 import { KEY as TEST_KEY } from "./cloud-rig.ts";
@@ -152,7 +152,7 @@ describe('universal Cloud Phone CLI & REST client (spec/call/index.md, "Story: H
             "call", "live", "--cloud", "--to", "+14155550142", "--objective", "Ask when they open", "--data-dir", dir, "--json",
           ]);
           expect(closed.code).toBe(1);
-          expect(closed.json).toMatchObject({ ok: false, error: CLOUD_CALLS_OPENING_SOON, data: { error: "CLOUD_NOT_OPEN" } });
+          expect(closed.json).toMatchObject({ ok: false, error: CALLS_WITHOUT_A_MAC_ARE_OFF, data: { error: "CLOUD_NOT_OPEN" } });
 
           const emergency = await invokeCli([
             "call", "live", "--cloud", "--to", "911", "--objective", "Help", "--data-dir", dir, "--json",
@@ -162,7 +162,7 @@ describe('universal Cloud Phone CLI & REST client (spec/call/index.md, "Story: H
 
           const notFound = await invokeCli(["call", "status", "cc_404", "--cloud", "--data-dir", dir, "--json"]);
           expect(notFound.code).toBe(1);
-          expect(notFound.json).toMatchObject({ ok: false, error: CLOUD_CALLS_OPENING_SOON, data: { error: "CLOUD_NOT_OPEN" } });
+          expect(notFound.json).toMatchObject({ ok: false, error: CALLS_WITHOUT_A_MAC_ARE_OFF, data: { error: "CLOUD_NOT_OPEN" } });
         });
       },
     );
